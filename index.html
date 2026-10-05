@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Looky</title>
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="toolbar" id="toolbar" data-tauri-drag-region>
+        <button class="icon-button" id="back" aria-label="Back" data-key="⌘[" hidden></button>
+        <button class="icon-button" id="open" aria-label="Open folder" data-tip="Open folder" data-key="⌘O"></button>
+        <div class="location" data-tauri-drag-region>
+          <h1 class="folder-name" id="folder-name" data-tauri-drag-region>Looky</h1>
+          <p class="folder-count" id="folder-count" data-tauri-drag-region></p>
+        </div>
+        <div class="controls" id="controls" hidden>
+          <label class="search">
+            <span class="visually-hidden">Filter by name</span>
+            <span class="search-icon" id="search-icon"></span>
+            <input id="search" type="search" placeholder="Filter by name" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="segmented" role="radiogroup" aria-label="Show">
+            <button role="radio" data-filter="all" aria-checked="true">All</button>
+            <button role="radio" data-filter="image" aria-checked="false">Photos</button>
+            <button role="radio" data-filter="video" aria-checked="false">Videos</button>
+          </div>
+          <label class="select">
+            <span class="visually-hidden">Sort by</span>
+            <select id="sort">
+              <option value="name">Name</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="largest">Largest first</option>
+            </select>
+          </label>
+          <div class="toggle-group">
+            <button class="icon-button toggle" id="recursive" aria-pressed="false" aria-label="Include subfolders" data-tip="Include subfolders"></button>
+            <button class="icon-button toggle" id="group" aria-pressed="true" aria-label="Group by folder" data-tip="Group by folder"></button>
+          </div>
+          <button class="icon-button" id="sort-folders-open" aria-label="Sort folders" data-tip="Sort folders"></button>
+          <label class="size">
+            <span class="visually-hidden">Thumbnail size</span>
+            <span id="size-small"></span>
+            <input id="size" type="range" min="100" max="420" step="10" value="220" />
+            <span id="size-large"></span>
+          </label>
+        </div>
+        <button class="icon-button jobs-button" id="jobs" aria-label="Jobs" aria-expanded="false" aria-controls="jobs-panel" data-tip="Jobs" hidden>
+          <span class="jobs-count" id="jobs-count" hidden></span>
+        </button>
+      </header>
+
+      <main class="scroller" id="scroller" tabindex="-1"></main>
+
+      <section class="empty" id="empty">
+        <div class="empty-inner">
+          <div class="drop-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <h2>Drop a folder here</h2>
+          <p>Or open one to browse its photos and videos.</p>
+          <button class="primary" id="open-empty">Open folder</button>
+          <div class="recent" id="recent" hidden>
+            <h3>Recent</h3>
+            <ul id="recent-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="message" id="message" hidden>
+        <p id="message-text"></p>
+        <button class="secondary" id="message-action"></button>
+      </section>
+
+      <div class="drop-overlay" id="drop-overlay" hidden>
+        <p>Drop to open</p>
+      </div>
+      <section class="jobs-panel" id="jobs-panel" aria-label="Jobs" hidden>
+        <header class="jobs-header">
+          <h2>Jobs</h2>
+          <button class="jobs-clear" id="jobs-clear">Clear finished</button>
+        </header>
+        <ul class="jobs-list" id="jobs-list"></ul>
+      </section>
+
+      <div class="stitch-bar" id="stitch-bar" role="region" aria-label="Stitch videos" hidden>
+        <span class="mark-badge key" aria-hidden="true">1</span>
+        <div class="stitch-text">
+          <p class="stitch-key" id="stitch-key"></p>
+          <p class="stitch-format" id="stitch-format"></p>
+        </div>
+        <button class="secondary" id="stitch-clear">Clear</button>
+        <button class="primary" id="stitch-run" data-key="⌘J"></button>
+      </div>
+
+      <dialog class="sheet" id="sort-folders" aria-labelledby="sort-folders-title">
+        <form method="dialog">
+          <h2 id="sort-folders-title">Sort folders</h2>
+          <p>Press 1–4 on a photo or video to move it into that folder inside the open folder. Missing folders are created.</p>
+          <ol class="slots">
+            <li><label><kbd>1</kbd><span class="visually-hidden">Folder for key 1</span><input placeholder="Keep" autocomplete="off" spellcheck="false" /></label></li>
+            <li><label><kbd>2</kbd><span class="visually-hidden">Folder for key 2</span><input placeholder="Maybe" autocomplete="off" spellcheck="false" /></label></li>
+            <li><label><kbd>3</kbd><span class="visually-hidden">Folder for key 3</span><input placeholder="Edit" autocomplete="off" spellcheck="false" /></label></li>
+            <li><label><kbd>4</kbd><span class="visually-hidden">Folder for key 4</span><input placeholder="Reject" autocomplete="off" spellcheck="false" /></label></li>
+          </ol>
+          <div class="sheet-actions">
+            <button class="secondary" type="button" data-action="cancel">Cancel</button>
+            <button class="primary" value="save">Save</button>
+          </div>
+        </form>
+      </dialog>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
