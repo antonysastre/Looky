@@ -34,9 +34,19 @@ export const moveToFolder = (path: string, folder: string) =>
 export const stitchVideos = (id: number, paths: string[]) =>
   invoke<string>("stitch_videos", { id, paths });
 
-export const cancelStitch = (id: number) => invoke<void>("cancel_stitch", { id });
+export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 
-export const STITCH_CANCELLED = "Cancelled";
+export type EditMode = "keep" | "remove" | "clips";
+
+export interface Section {
+  start: number;
+  end: number;
+}
+
+export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode) =>
+  invoke<string[]>("edit_video", { id, path, sections, mode });
+
+export const JOB_CANCELLED = "Cancelled";
 
 export const videoFormat = (path: string) => invoke<string>("video_format", { path });
 
@@ -46,7 +56,20 @@ export const takeOpenPath = () => invoke<string | null>("take_open_path");
 
 export const thumbUrl = (item: MediaItem) => `${convertFileSrc(item.path, "thumb")}?v=${item.modified}`;
 
-export const fileUrl = (path: string) => convertFileSrc(path);
+export const isRaw = (path: string) => /\.(nef|dng)$/i.test(path);
+
+export interface Extracted {
+  folder: string;
+  written: number;
+  skipped: number;
+  failed: number;
+}
+
+export const extractJpegs = (id: number, paths: string[]) =>
+  invoke<Extracted>("extract_jpegs", { id, paths });
+
+export const imageUrl = (item: MediaItem) =>
+  isRaw(item.path) ? `${convertFileSrc(item.path, "preview")}?v=${item.modified}` : convertFileSrc(item.path);
 
 export const mediaUrl = (path: string) => convertFileSrc(path, "media");
 
@@ -67,6 +90,13 @@ export function formatBytes(bytes: number) {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export const formatDate = (ms: number) => dateFormat.format(new Date(ms));
+
+export function formatTime(seconds: number) {
+  const tenths = Math.max(0, Math.round(seconds * 10));
+  const minutes = Math.floor(tenths / 600);
+  const rest = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return `${minutes}:${rest}`;
+}
 
 export function keyOf(e: KeyboardEvent) {
   if (/^[a-zA-Z]$/.test(e.key)) return e.key.toLowerCase();

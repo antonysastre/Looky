@@ -1,7 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
-  fileUrl,
+  imageUrl,
   keyOf,
   mediaUrl,
   formatBytes,
@@ -9,9 +9,12 @@ import {
   parentDir,
   readExif,
   thumbUrl,
+  type EditMode,
   type MediaItem,
+  type Section,
 } from "./api";
 import { icons } from "./icons";
+import { Trimmer } from "./trim";
 
 const BACKGROUNDS = ["black", "graphite", "grey"] as const;
 const SLIDE_MS = 4000;
@@ -26,6 +29,8 @@ interface Options {
   gridLabel: () => string;
   onFolder: (item: MediaItem) => void;
   onSortFolders: () => void;
+  onEdit: (item: MediaItem, sections: Section[], mode: EditMode) => void;
+  onHint: (text: string) => void;
 }
 
 interface View {
@@ -54,6 +59,7 @@ export class Viewer {
   private strip: HTMLElement;
   private info: HTMLElement;
   private slideButton: HTMLButtonElement;
+  private trimmer: Trimmer;
   private view: View = { scale: 1, x: 0, y: 0, fitW: 0, fitH: 0, naturalW: 0, naturalH: 0 };
   private preloaded = new Map<string, HTMLImageElement>();
   private background = 0;
@@ -77,10 +83,12 @@ export class Viewer {
       "beforeend",
       `<div class="viewer" hidden tabindex="-1" role="dialog" aria-modal="true" aria-label="Viewer">
         <div class="stage"><div class="frame"></div></div>
+        <div class="viewer-loading" aria-hidden="true"></div>
         <button class="nav nav-prev" data-action="prev" aria-label="Previous">${icons.prev}</button>
         <button class="nav nav-next" data-action="next" aria-label="Next">${icons.next}</button>
         <nav class="filmstrip" aria-label="Filmstrip"></nav>
         <aside class="info" hidden></aside>
+        <div class="editbar" role="region" aria-label="Edit video" hidden></div>
       </div>`,
     );
     toolbar.insertAdjacentHTML(
@@ -114,6 +122,10 @@ export class Viewer {
     this.strip = this.root.querySelector(".filmstrip")!;
     this.info = this.root.querySelector(".info")!;
     this.slideButton = this.bar.querySelector('[data-action="slideshow"]')!;
+    this.trimmer = new Trimmer(this.root.querySelector(".editbar")!, {
+      onRun: (item, sections, mode) => this.opts.onEdit(item, sections, mode),
+      onHint: (text) => this.opts.onHint(text),
+    });
     this.bind();
   }
 
@@ -142,7 +154,9 @@ export class Viewer {
     this.stopSlideshow();
     this.isOpen = false;
     this.root.hidden = true;
+    this.root.classList.remove("loading");
     this.bar.hidden = true;
+    this.trimmer.detach();
     this.frame.replaceChildren();
     document.body.classList.remove("viewing");
     if (this.enteredFullscreen) {
@@ -179,14 +193,35 @@ export class Viewer {
         this.show(this.items.length - 1);
         break;
       case " ":
-        if (video) video.paused ? video.play() : video.pause();
+        if (video) this.trimmer.toggle();
         else this.go(e.shiftKey ? -1 : 1);
+        break;
+      case "k":
+        if (!video) return;
+        this.trimmer.toggle();
+        break;
+      case "j":
+        if (!video) return;
+        this.trimmer.skip(-5);
+        break;
+      case "l":
+        if (!video) return;
+        this.trimmer.skip(5);
+        break;
+      case "m":
+        if (!video) return;
+        this.trimmer.toggleMute();
         break;
       case "Enter":
         this.close();
         break;
       case "i":
-        this.toggleInfo();
+        if (video) this.trimmer.markIn();
+        else this.toggleInfo();
+        break;
+      case "o":
+        if (!video) return;
+        this.trimmer.markOut();
         break;
       case "b":
         this.cycleBackground();
@@ -291,14 +326,17 @@ export class Viewer {
     this.root.classList.toggle("at-start", index === 0);
     this.root.classList.toggle("at-end", index === this.items.length - 1);
     this.root.classList.toggle("showing-video", item.kind === "video");
+    this.infoButton.dataset.key = item.kind === "video" ? "" : "I";
+    this.trimmer.detach();
     this.opts.onIndexChange(index);
 
     this.frame.replaceChildren();
     this.frame.classList.remove("sharp", "is-video");
+    this.root.classList.add("loading");
     this.view.scale = 1;
     this.view.x = this.view.y = 0;
 
-    if (item.kind === "video") this.showVideo(item);
+    if (item.kind === "video") this.showVideo(item, token);
     else this.showImage(item, token);
 
     this.renderStrip();
@@ -317,7 +355,7 @@ export class Viewer {
     if (item.width && item.height) this.measure(item.width, item.height);
     this.frame.append(low);
 
-    const full = this.preloaded.get(item.path) ?? this.load(item.path);
+    const full = this.preloaded.get(item.path) ?? this.load(item);
     full.className = "full";
     full.alt = item.name;
     full.draggable = false;
@@ -334,22 +372,29 @@ export class Viewer {
       if (w && h && (w !== this.view.naturalW || h !== this.view.naturalH)) this.measure(w, h, true);
       this.frame.append(full);
       this.frame.classList.add("sharp");
+      this.root.classList.remove("loading");
       this.updateZoomLabel();
     };
     full.complete && full.naturalWidth ? reveal() : full.decode().then(reveal, reveal);
   }
 
-  private showVideo(item: MediaItem) {
+  private showVideo(item: MediaItem, token: number) {
     const video = document.createElement("video");
+    const loading = (on: boolean) => () => {
+      if (token === this.token) this.root.classList.toggle("loading", on);
+    };
+    for (const event of ["waiting", "seeking"]) video.addEventListener(event, loading(true));
+    for (const event of ["loadeddata", "canplay", "playing", "seeked", "error"]) video.addEventListener(event, loading(false));
     video.src = mediaUrl(item.path);
-    video.controls = true;
     video.autoplay = true;
     video.playsInline = true;
     video.poster = thumbUrl(item);
     video.addEventListener("ended", () => {
       if (this.slideTimer) this.advance();
     });
+    video.addEventListener("click", () => this.trimmer.toggle());
     this.frame.append(video);
+    this.trimmer.attach(item, video);
     this.frame.classList.add("sharp", "is-video");
     this.frame.style.width = this.frame.style.height = "";
     this.frame.style.transform = "";
@@ -357,10 +402,10 @@ export class Viewer {
     this.zoomLabel.textContent = "";
   }
 
-  private load(path: string) {
+  private load(item: MediaItem) {
     const img = new Image();
     img.decoding = "async";
-    img.src = fileUrl(path);
+    img.src = imageUrl(item);
     return img;
   }
 
@@ -371,7 +416,7 @@ export class Viewer {
       if (!item || item.kind !== "image") continue;
       keep.add(item.path);
       if (!this.preloaded.has(item.path)) {
-        const img = this.load(item.path);
+        const img = this.load(item);
         img.decode().catch(() => {});
         this.preloaded.set(item.path, img);
       }

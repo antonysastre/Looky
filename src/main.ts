@@ -12,13 +12,18 @@ import {
   normalizePath,
   parentDir,
   scanFolder,
-  STITCH_CANCELLED,
-  cancelStitch,
+  JOB_CANCELLED,
+  cancelJob,
+  editVideo,
+  extractJpegs,
+  isRaw,
   stitchVideos,
   takeOpenPath,
   videoFormat,
+  type EditMode,
   type Kind,
   type MediaItem,
+  type Section as EditSection,
 } from "./api";
 import { SLOTS, SortFolders } from "./cull";
 import { Grid, type Section } from "./grid";
@@ -152,7 +157,7 @@ groupButton.hidden = !state.recursive;
 const grid = new Grid(scroller, {
   onOpen: (index) => viewer.open(state.visible, index),
   onFolder: (folder) => loadFolder(folder),
-  onMarks: renderStitchBar,
+  onMarks: renderSelection,
 });
 grid.setRowHeight(state.rowHeight);
 
@@ -168,13 +173,21 @@ const viewer = new Viewer(app, $("toolbar"), {
   gridLabel: () => baseName(state.folder),
   onFolder: (item) => loadFolder(parentDir(item.path), item.path, false),
   onSortFolders: () => sortFolders.edit(),
+  onEdit: startEdit,
+  onHint: (text) => toast(text),
 });
+
+const extractButton = $<HTMLButtonElement>("extract");
+extractButton.addEventListener("click", startExtract);
 
 const sortFoldersButton = $<HTMLButtonElement>("sort-folders-open");
 const viewerSortFoldersButton = document.querySelector<HTMLElement>('.viewer-bar [data-action="sortFolders"]')!;
 sortFoldersButton.innerHTML = icons.sortFolders;
 sortFoldersButton.addEventListener("click", () => sortFolders.edit());
-const sortFolders = new SortFolders($<HTMLDialogElement>("sort-folders"), syncSortFolderTips);
+const sortFolders = new SortFolders($<HTMLDialogElement>("sort-folders"), () => {
+  syncSortFolderTips();
+  renderSelection();
+});
 syncSortFolderTips();
 
 const jobs = new Jobs(
@@ -186,14 +199,24 @@ const jobs = new Jobs(
   showJobOutput,
   (job) => {
     jobs.cancelling(job);
-    cancelStitch(job.id);
+    cancelJob(job.id);
   },
 );
 $("jobs").insertAdjacentHTML("afterbegin", icons.jobs);
 const stitchRun = $<HTMLButtonElement>("stitch-run");
 stitchRun.addEventListener("click", startStitch);
-$("stitch-clear").addEventListener("click", () => grid.clearMarks());
-listen<{ id: number; progress: number }>("stitch-progress", (e) => jobs.progress(e.payload.id, e.payload.progress));
+$("selection-clear").addEventListener("click", () => grid.clearMarks());
+const selectionTrash = $<HTMLButtonElement>("selection-trash");
+selectionTrash.innerHTML = `${icons.trash}<span>Move to Trash</span>`;
+selectionTrash.addEventListener("click", () => trashPaths(targets()));
+listen<{ id: number; progress: number }>("job-progress", (e) => jobs.progress(e.payload.id, e.payload.progress));
+
+let reading = "";
+listen<{ path: string; done: number; total: number }>("scan-progress", ({ payload }) => {
+  if (payload.path !== reading) return;
+  $("folder-count").textContent = `Reading ${payload.done.toLocaleString()} of ${payload.total.toLocaleString()}…`;
+  setLoading(payload.done / Math.max(1, payload.total));
+});
 
 function syncSortFolderTips() {
   sortFoldersButton.dataset.tip = viewerSortFoldersButton.dataset.tip = sortFolders.summary();
@@ -231,6 +254,13 @@ function refresh(keepPath?: string, keepScroll = false) {
       .filter((i) => !query || i.name.toLowerCase().includes(query)),
   );
   state.visible = items;
+  const raws = items.filter((i) => isRaw(i.path)).length;
+  extractButton.hidden = !raws;
+  const extractLabel = `Extract ${raws.toLocaleString()} JPEG${raws === 1 ? "" : "s"}`;
+  if (extractButton.getAttribute("aria-label") !== extractLabel) {
+    extractButton.innerHTML = `${icons.extract}<span>${extractLabel}</span>`;
+    extractButton.setAttribute("aria-label", extractLabel);
+  }
   state.sections = sections;
 
   const selected = selectedPath ? state.visible.findIndex((i) => i.path === selectedPath) : -1;
@@ -273,9 +303,12 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
   getCurrentWindow().setTitle(baseName(folder));
   rememberRecent(folder);
 
+  reading = folder;
+  const loading = startLoading();
   try {
     const items = await scanFolder(folder, state.recursive);
     if (loadId !== state.loadId) return;
+    reading = "";
     state.all = items;
     $("folder-count").textContent = countLabel(items);
     refresh(focusPath);
@@ -283,10 +316,13 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     else scroller.focus({ preventScroll: true });
   } catch (error) {
     if (loadId !== state.loadId) return;
+    reading = "";
     state.all = [];
     refresh();
     $("folder-count").textContent = "";
     showMessage(`Couldn’t open this folder: ${error}`, { label: "Open another folder", run: chooseFolder });
+  } finally {
+    endLoading(loading);
   }
 }
 
@@ -317,10 +353,14 @@ async function chooseFolder() {
   if (typeof picked === "string") loadFolder(picked);
 }
 
-interface Undo {
+interface Moved {
   item: MediaItem;
   from: string;
   created: string | null;
+}
+
+interface Undo {
+  moves: Moved[];
   message: string;
 }
 
@@ -341,105 +381,180 @@ function remember(entry: Undo) {
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
 }
 
-function trashAt(index: number) {
-  const path = state.visible[index]?.path;
-  return path ? queue(() => trash(path)) : Promise.resolve();
+function targets() {
+  if (!viewer.isOpen && grid.marked.length) return [...grid.marked];
+  const path = state.visible[grid.selected]?.path;
+  return path ? [path] : [];
 }
 
-async function trash(path: string) {
-  const index = state.visible.findIndex((i) => i.path === path);
-  const item = state.visible[index];
-  if (!item) return;
-  let trashed: string | null;
-  try {
-    trashed = await moveToTrash(item.path);
-  } catch (error) {
-    toast(`Couldn’t move “${item.name}” to the Trash: ${error}`);
-    return;
+function itemsAt(paths: string[]) {
+  const byPath = new Map(state.visible.map((i) => [i.path, i]));
+  return paths.map((p) => byPath.get(p)).filter((i): i is MediaItem => Boolean(i));
+}
+
+function named(items: MediaItem[]) {
+  return items.length === 1 ? `“${items[0].name}”` : countLabel(items);
+}
+
+function report(done: string, failed: string[], verb: string) {
+  if (!failed.length) return toast(done);
+  const reason = failed.length === 1 ? failed[0] : `${failed.length} files failed, first: ${failed[0]}`;
+  toast(done ? `${done} · ${reason}` : `Couldn’t ${verb}: ${reason}`);
+}
+
+function trashAt(index: number) {
+  const path = state.visible[index]?.path;
+  return path ? queue(() => trash([path])) : Promise.resolve();
+}
+
+function trashPaths(paths: string[]) {
+  if (paths.length) queue(() => trash(paths));
+}
+
+async function trash(paths: string[]) {
+  const items = itemsAt(paths);
+  if (!items.length) return;
+  const finish = startWork(items.map((i) => i.path));
+  const progress = trackProgress(items.length, (done) => `Moving ${named(items)} to the Trash…${counted(done, items.length)}`);
+  const removed: MediaItem[] = [];
+  const moves: Moved[] = [];
+  const failed: string[] = [];
+  for (const item of items) {
+    try {
+      const trashed = await moveToTrash(item.path);
+      removed.push(item);
+      if (trashed) moves.push({ item, from: trashed, created: null });
+    } catch (error) {
+      failed.push(`“${item.name}”: ${error}`);
+    }
+    progress.step();
   }
-  settle(item.path, null);
-  if (trashed) remember({ item, from: trashed, created: null, message: `Put back “${item.name}”` });
-  toast(`Moved “${item.name}” to the Trash${trashed ? " · ⌘Z to undo" : ""}`);
+  progress.end();
+  finish();
+  settle(new Map(removed.map((i) => [i.path, null])));
+  if (moves.length) remember({ moves, message: `Put back ${named(moves.map((m) => m.item))}` });
+  const done = removed.length ? `Moved ${named(removed)} to the Trash${moves.length ? " · ⌘Z to undo" : ""}` : "";
+  report(done, failed, "move to the Trash");
 }
 
 function sortInto(slot: number) {
-  queue(() => sortSelectedInto(slot));
+  const paths = targets();
+  if (paths.length) queue(() => sortPaths(paths, slot));
+}
+
+async function sortPaths(paths: string[], slot: number) {
+  const name = sortFolders.name(slot);
+  if (!name) return;
+  const folder = `${state.folder}/${name}`;
+  const picked = itemsAt(paths);
+  const items = picked.filter((i) => parentDir(i.path) !== folder);
+  if (!items.length) {
+    if (picked.length) toast(`${picked.length === 1 ? `“${picked[0].name}” is` : "They’re"} already in ${name}`);
+    return;
+  }
+  const finish = startWork(items.map((i) => i.path));
+  const progress = trackProgress(items.length, (done) => `Moving ${named(items)} to ${name}…${counted(done, items.length)}`);
+  const moves: Moved[] = [];
+  const failed: string[] = [];
+  for (const item of items) {
+    try {
+      const moved = await moveToFolder(item.path, folder);
+      moves.push({ item, from: moved.path, created: moved.created });
+    } catch (error) {
+      failed.push(`“${item.name}”: ${error}`);
+    }
+    progress.step();
+  }
+  progress.end();
+  finish();
+  settle(
+    new Map(
+      moves.map(({ item, from }) => [item.path, state.recursive ? { ...item, path: from, name: baseName(from) } : null]),
+    ),
+  );
+  const movedItems = moves.map((m) => m.item);
+  if (moves.length) remember({ moves, message: `Moved ${named(movedItems)} back` });
+  report(moves.length ? `Moved ${named(movedItems)} to ${name} · ⌘Z to undo` : "", failed, `move to ${name}`);
 }
 
 function undo() {
   queue(async () => {
     const entry = undoStack.pop();
     if (!entry) return toast("Nothing to undo");
-    try {
-      await moveBack(entry.from, entry.item.path, entry.created);
-    } catch (error) {
-      toast(`Couldn’t undo: ${error}`);
-      return;
+    const restored: Moved[] = [];
+    const failed: string[] = [];
+    const total = entry.moves.length;
+    const progress = trackProgress(total, (done) => `Putting back ${named(entry.moves.map((m) => m.item))}…${counted(done, total)}`);
+    for (const move of [...entry.moves].reverse()) {
+      try {
+        await moveBack(move.from, move.item.path, move.created);
+        restored.unshift(move);
+      } catch (error) {
+        failed.push(String(error));
+      }
+      progress.step();
     }
-    putBack(entry);
-    toast(entry.message);
+    progress.end();
+    if (restored.length) putBack(restored);
+    const done = !failed.length
+      ? entry.message
+      : restored.length
+        ? `Put back ${named(restored.map((m) => m.item))}`
+        : "";
+    report(done, failed, "undo");
   });
 }
 
-function putBack({ item, from }: Undo) {
-  const shown = inView(item.path);
-  state.all = state.all.filter((i) => i.path !== from && i.path !== item.path);
-  if (shown) state.all.push(item);
+function putBack(moves: Moved[]) {
+  for (const { item, from } of moves) grid.rename(from, item.path);
+  const gone = new Set(moves.flatMap(({ item, from }) => [from, item.path]));
+  const shown = moves.map((m) => m.item).filter((i) => inView(i.path));
+  state.all = [...state.all.filter((i) => !gone.has(i.path)), ...shown];
   $("folder-count").textContent = countLabel(state.all);
-  refresh(shown ? item.path : undefined, true);
+  refresh(shown[0]?.path, true);
+  if (shown.length > 1 && !viewer.isOpen) grid.setMarks(shown.map((i) => i.path));
   if (viewer.isOpen) {
     if (state.visible.length) viewer.update(state.visible, Math.max(0, grid.selected));
     else viewer.close();
   }
 }
 
-async function sortSelectedInto(slot: number) {
-  const index = grid.selected;
-  const item = state.visible[index];
-  const name = sortFolders.name(slot);
-  if (!item || !name) return;
-  const folder = `${state.folder}/${name}`;
-  if (parentDir(item.path) === folder) return toast(`“${item.name}” is already in ${name}`);
-  let moved: { path: string; created: string | null };
-  try {
-    moved = await moveToFolder(item.path, folder);
-  } catch (error) {
-    toast(`Couldn’t move “${item.name}” to ${name}: ${error}`);
-    return;
-  }
-  settle(item.path, state.recursive ? { ...item, path: moved.path, name: baseName(moved.path) } : null);
-  remember({ item, from: moved.path, created: moved.created, message: `Moved “${item.name}” back` });
-  toast(`Moved “${item.name}” to ${name} · ⌘Z to undo`);
-}
-
 const formats = new Map<string, Promise<string>>();
 let stitchToken = 0;
 
 function markedItems() {
-  const byPath = new Map(state.visible.map((i) => [i.path, i]));
-  return grid.marked.map((p) => byPath.get(p)).filter((i): i is MediaItem => Boolean(i));
+  return itemsAt(grid.marked);
 }
 
-function renderStitchBar() {
+function selectionHint() {
+  const slots = Array.from({ length: SLOTS }, (_, i) => sortFolders.name(i + 1))
+    .map((name, i) => (name ? `${i + 1} ${name}` : ""))
+    .filter(Boolean);
+  return [...slots, "⌘⌫ Trash"].join(" · ");
+}
+
+function renderSelection() {
   const items = markedItems();
-  const bar = $("stitch-bar");
+  const bar = $("selection-bar");
   bar.hidden = !items.length;
-  document.body.classList.toggle("stitching", items.length > 0);
-  if (!items.length) return;
-  const key = items[0];
-  const videos = items.every((i) => i.kind === "video");
-  $("stitch-key").textContent = `Key: ${key.name}`;
-  stitchRun.disabled = !videos || items.length < 2;
-  stitchRun.innerHTML = `${icons.stitch}<span>${items.length > 1 ? `Stitch ${items.length} videos` : "Stitch"}</span>`;
-  stitchRun.dataset.tip = "Stitch in the key video’s format";
-  const format = $("stitch-format");
-  if (!videos) return void (format.textContent = "Only videos can be stitched");
-  const hint = items.length < 2 ? " · ⌘-click more videos" : "";
-  format.textContent = `Reading format…${hint}`;
+  document.body.classList.toggle("selecting", items.length > 0);
   const token = ++stitchToken;
+  if (!items.length) return;
+  const videos = items.every((i) => i.kind === "video");
+  $("selection-count").textContent = items.length.toLocaleString();
+  $("selection-title").textContent = `${countLabel(items)} selected`;
+  stitchRun.hidden = !videos;
+  const detail = $("selection-detail");
+  if (!videos) return void (detail.textContent = selectionHint());
+  const key = items[0];
+  stitchRun.disabled = items.length < 2;
+  stitchRun.innerHTML = `${icons.stitch}<span>${items.length > 1 ? `Stitch ${items.length}` : "Stitch"}</span>`;
+  stitchRun.dataset.tip = "Stitch in the key video’s format, in selection order";
+  if (items.length < 2) return void (detail.textContent = `⌘-click more videos to stitch · ${selectionHint()}`);
+  detail.textContent = `Key: ${key.name} · reading format…`;
   if (!formats.has(key.path)) formats.set(key.path, videoFormat(key.path).catch((e) => String(e)));
   formats.get(key.path)!.then((text) => {
-    if (token === stitchToken) format.textContent = `${text}${hint}`;
+    if (token === stitchToken) detail.textContent = `Key: ${key.name} · ${text}`;
   });
 }
 
@@ -447,21 +562,76 @@ function startStitch() {
   const items = markedItems();
   if (items.length < 2 || items.some((i) => i.kind !== "video")) return;
   const key = items[0];
-  const job = jobs.add(`${key.name.replace(/\.[^.]+$/, "")} stitched`, `${items.length} videos · ${baseName(parentDir(key.path))}`);
+  const job = jobs.add(`${stemOf(key.name)} stitched`, `${items.length} videos · ${baseName(parentDir(key.path))}`);
   grid.clearMarks();
   toast(`Stitching ${items.length} videos…`);
-  stitchVideos(job.id, items.map((i) => i.path)).then(
-    (output) => {
-      jobs.finish(job, output);
-      toast(`Created “${baseName(output)}”`);
-      if (inView(output)) rescan();
+  track(job, stitchVideos(job.id, items.map((i) => i.path)).then((output) => [output]), "stitch");
+}
+
+const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: string }> = {
+  keep: { title: "edit", detail: "merged", doing: "Merging" },
+  remove: { title: "cut", detail: "removed", doing: "Cutting" },
+  clips: { title: "clips", detail: "as clips", doing: "Saving" },
+};
+
+const activeJobs = new Set<string>();
+
+function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
+  const signature = JSON.stringify([item.path, mode, sections]);
+  if (activeJobs.has(signature)) return toast("That export is already running");
+  activeJobs.add(signature);
+  const label = EDIT_LABELS[mode];
+  const count = `${sections.length} section${sections.length === 1 ? "" : "s"}`;
+  const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(parentDir(item.path))}`);
+  toast(`${label.doing} ${count}…`);
+  track(job, editVideo(job.id, item.path, sections, mode).finally(() => activeJobs.delete(signature)), "export");
+}
+
+function track(job: Job, work: Promise<string[]>, verb: string) {
+  work.then(
+    (outputs) => {
+      jobs.finish(job, outputs[0]);
+      toast(outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`);
+      if (outputs.some(inView)) rescan();
     },
-    (error) => {
-      if (String(error) === STITCH_CANCELLED) return jobs.cancelled(job);
-      jobs.fail(job, String(error));
-      toast(`Couldn’t stitch: ${error}`);
-    },
+    (error) => failJob(job, error, verb),
   );
+}
+
+function failJob(job: Job, error: unknown, verb: string) {
+  if (String(error) === JOB_CANCELLED) return jobs.cancelled(job);
+  jobs.fail(job, String(error));
+  toast(`Couldn’t ${verb}: ${error}`);
+}
+
+function startExtract() {
+  const raws = state.visible.filter((i) => isRaw(i.path));
+  if (!raws.length) return;
+  const signature = `extract:${state.folder}:${state.recursive}`;
+  if (activeJobs.has(signature)) return toast("Already extracting JPEGs from this folder");
+  activeJobs.add(signature);
+  const count = `${raws.length} RAW photo${raws.length === 1 ? "" : "s"}`;
+  const job = jobs.add("Extract JPEGs", `${count} · ${baseName(state.folder)}`);
+  toast(`Extracting JPEGs from ${count}…`);
+  extractJpegs(job.id, raws.map((i) => i.path))
+    .finally(() => activeJobs.delete(signature))
+    .then(
+      (result) => {
+        jobs.finish(job, result.folder);
+        const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+        const notes = [
+          result.skipped ? `${result.skipped} already there` : "",
+          result.failed ? `${result.failed} failed` : "",
+        ].filter(Boolean);
+        toast(`Saved ${plural(result.written, "JPEG")} to “${baseName(result.folder)}”${notes.length ? ` · ${notes.join(" · ")}` : ""}`);
+        if (state.recursive) rescan();
+      },
+      (error) => failJob(job, error, "extract JPEGs"),
+    );
+}
+
+function stemOf(name: string) {
+  return name.replace(/\.[^.]+$/, "");
 }
 
 function inView(path: string) {
@@ -475,7 +645,10 @@ function rescan() {
   rescanPending = false;
   queue(async () => {
     const loadId = state.loadId;
-    const items = await scanFolder(state.folder, state.recursive).catch(() => null);
+    const loading = startLoading();
+    const items = await scanFolder(state.folder, state.recursive)
+      .catch(() => null)
+      .finally(() => endLoading(loading));
     if (!items || loadId !== state.loadId) return;
     if (viewer.isOpen) return void (rescanPending = true);
     state.all = items;
@@ -484,20 +657,32 @@ function rescan() {
   });
 }
 
-function showJobOutput(job: Job) {
+async function showJobOutput(job: Job) {
   if (!job.output) return;
+  if (await isDir(job.output)) return loadFolder(job.output);
   if (!inView(job.output)) return loadFolder(parentDir(job.output), job.output, false);
+  jobs.toggle(false);
+  if (viewer.isOpen) viewer.close();
+  await fileOps;
   const index = state.visible.findIndex((i) => i.path === job.output);
   if (index >= 0) grid.select(index);
   else toast("It’s hidden by the current filter");
 }
 
-function settle(path: string, replacement: MediaItem | null) {
-  const index = state.visible.findIndex((i) => i.path === path);
-  const next = index >= 0 ? (state.visible[index + 1] ?? state.visible[index - 1]) : undefined;
-  state.all = replacement
-    ? state.all.map((i) => (i.path === path ? replacement : i))
-    : state.all.filter((i) => i.path !== path);
+function settle(changes: Map<string, MediaItem | null>) {
+  if (!changes.size) return;
+  const index = grid.selected;
+  const stays = (i: MediaItem) => !changes.has(i.path);
+  let next: MediaItem | undefined = state.visible[index];
+  if (next && !stays(next)) {
+    next = state.visible.slice(index + 1).find(stays) ?? state.visible.slice(0, index).reverse().find(stays);
+  }
+  for (const [path, replacement] of changes) if (replacement) grid.rename(path, replacement.path);
+  state.all = state.all.flatMap((i) => {
+    if (!changes.has(i.path)) return [i];
+    const replacement = changes.get(i.path);
+    return replacement ? [replacement] : [];
+  });
   $("folder-count").textContent = countLabel(state.all);
   refresh(next?.path, true);
   if (viewer.isOpen) viewer.update(state.visible, Math.max(0, grid.selected));
@@ -564,13 +749,79 @@ function renderRecent() {
   );
 }
 
+const INDICATOR_DELAY = 300;
+const toastEl = $("toast");
+const toastText = $("toast-text");
+const toastBar = $("toast-bar");
 let toastTimer = 0;
+
 function toast(text: string) {
-  const el = $("toast");
-  el.textContent = text;
-  el.classList.add("visible");
+  setToast(text);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("visible"), 2800);
+}
+
+function setToast(text: string, progress?: number | null) {
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove("visible"), 2800);
+  toastText.textContent = text;
+  toastBar.hidden = progress === undefined;
+  toastBar.classList.toggle("indeterminate", progress === null);
+  if (typeof progress === "number") toastBar.style.setProperty("--progress", String(progress));
+  toastEl.classList.add("visible");
+}
+
+function trackProgress(total: number, label: (done: number) => string) {
+  let done = 0;
+  let shown = false;
+  const render = () => setToast(label(done), total > 1 ? done / total : null);
+  const timer = window.setTimeout(() => {
+    shown = true;
+    render();
+  }, INDICATOR_DELAY);
+  return {
+    step() {
+      done++;
+      if (shown) render();
+    },
+    end() {
+      clearTimeout(timer);
+      if (shown) toastEl.classList.remove("visible");
+    },
+  };
+}
+
+function counted(done: number, total: number) {
+  return total > 1 ? ` ${done.toLocaleString()} of ${total.toLocaleString()}` : "";
+}
+
+const loadingLine = $("loading-line");
+let loadingToken = 0;
+let loadingTimer = 0;
+
+function startLoading() {
+  const token = ++loadingToken;
+  clearTimeout(loadingTimer);
+  loadingLine.classList.add("indeterminate");
+  loadingLine.style.setProperty("--progress", "0");
+  loadingTimer = window.setTimeout(() => (loadingLine.hidden = false), INDICATOR_DELAY);
+  return token;
+}
+
+function setLoading(fraction: number) {
+  loadingLine.classList.remove("indeterminate");
+  loadingLine.style.setProperty("--progress", String(fraction));
+}
+
+function endLoading(token: number) {
+  if (token !== loadingToken) return;
+  clearTimeout(loadingTimer);
+  loadingLine.hidden = true;
+}
+
+function startWork(paths: string[]) {
+  const working = new Set(paths);
+  if (grid.marked.some((p) => working.has(p))) grid.setMarks(grid.marked.filter((p) => !working.has(p)));
+  grid.setPending(paths, true);
+  return () => grid.setPending(paths, false);
 }
 
 $("open").addEventListener("click", chooseFolder);
@@ -628,6 +879,10 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return sortInto(slot);
   }
+  if (e.key === "Escape" && jobs.isOpen && !typing) {
+    e.preventDefault();
+    return jobs.toggle(false);
+  }
   if (viewer.isOpen) return viewer.handleKey(e);
 
   if (mod && keyOf(e) === "f") {
@@ -652,17 +907,17 @@ window.addEventListener("keydown", (e) => {
     ArrowUp: "up",
     ArrowDown: "down",
   };
-  if (moves[e.key]) grid.move(moves[e.key]);
+  if (moves[e.key]) grid.move(moves[e.key], e.shiftKey);
   else if ((e.key === "Enter" || e.key === " ") && grid.selected >= 0) viewer.open(state.visible, grid.selected);
   else if (e.key === "PageDown") grid.page(1);
   else if (e.key === "PageUp") grid.page(-1);
-  else if (e.key === "Home" && state.visible.length) grid.select(0);
-  else if (e.key === "End" && state.visible.length) grid.select(state.visible.length - 1);
+  else if (e.key === "Home" && state.visible.length) grid.jump(0, e.shiftKey);
+  else if (e.key === "End" && state.visible.length) grid.jump(state.visible.length - 1, e.shiftKey);
+  else if (mod && keyOf(e) === "a") grid.selectAll();
   else if (mod && (e.key === "=" || e.key === "+")) setRowHeight(state.rowHeight + 40);
   else if (mod && e.key === "-") setRowHeight(state.rowHeight - 40);
-  else if (mod && e.key === "Backspace" && grid.selected >= 0) trashAt(grid.selected);
+  else if (mod && e.key === "Backspace") trashPaths(targets());
   else if (e.key === "Escape" && grid.marked.length) grid.clearMarks();
-  else if (e.key === "Escape" && jobs.isOpen) jobs.toggle(false);
   else if (e.key === "Escape" && state.query) {
     searchInput.value = state.query = "";
     refresh();

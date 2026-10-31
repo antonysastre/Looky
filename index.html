@@ -13,7 +13,10 @@
         <button class="icon-button" id="back" aria-label="Back" data-key="⌘[" hidden></button>
         <button class="icon-button" id="open" aria-label="Open folder" data-tip="Open folder" data-key="⌘O"></button>
         <div class="location" data-tauri-drag-region>
-          <h1 class="folder-name" id="folder-name" data-tauri-drag-region>Looky</h1>
+          <div class="location-title" data-tauri-drag-region>
+            <h1 class="folder-name" id="folder-name" data-tauri-drag-region>Looky</h1>
+            <button class="pill" id="extract" data-tip="Save a JPEG of each RAW photo into a “JPEG” folder here" hidden></button>
+          </div>
           <p class="folder-count" id="folder-count" data-tauri-drag-region></p>
         </div>
         <div class="controls" id="controls" hidden>
@@ -53,6 +56,7 @@
         </button>
       </header>
 
+      <div class="loading-line" id="loading-line" hidden><span></span></div>
       <main class="scroller" id="scroller" tabindex="-1"></main>
 
       <section class="empty" id="empty">
@@ -86,13 +90,14 @@
         <ul class="jobs-list" id="jobs-list"></ul>
       </section>
 
-      <div class="stitch-bar" id="stitch-bar" role="region" aria-label="Stitch videos" hidden>
-        <span class="mark-badge key" aria-hidden="true">1</span>
-        <div class="stitch-text">
-          <p class="stitch-key" id="stitch-key"></p>
-          <p class="stitch-format" id="stitch-format"></p>
+      <div class="selection-bar" id="selection-bar" role="region" aria-label="Selection" hidden>
+        <span class="mark-badge key" id="selection-count" aria-hidden="true"></span>
+        <div class="selection-text">
+          <p class="selection-title" id="selection-title"></p>
+          <p class="selection-detail" id="selection-detail"></p>
         </div>
-        <button class="secondary" id="stitch-clear">Clear</button>
+        <button class="secondary" id="selection-clear" data-tip="Clear selection" data-key="Esc">Clear</button>
+        <button class="secondary" id="selection-trash" data-tip="Move to Trash" data-key="⌘⌫"></button>
         <button class="primary" id="stitch-run" data-key="⌘J"></button>
       </div>
 
@@ -112,7 +117,10 @@
           </div>
         </form>
       </dialog>
-      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="toast" id="toast" role="status" aria-live="polite">
+        <span class="toast-text" id="toast-text"></span>
+        <span class="toast-bar" id="toast-bar" hidden><span></span></span>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

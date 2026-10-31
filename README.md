@@ -23,18 +23,25 @@ Pass a folder or file to open it directly: `looky ~/Pictures/Trip`.
 | Any    | ⌘↑                      | Open parent folder              |
 | Any    | ⌘Z                      | Undo last move or Trash         |
 | Grid   | Arrows, Home, End       | Move selection                  |
+| Grid   | ⇧-click, ⇧ + arrows     | Select a range                  |
+| Grid   | ⌘-click                 | Add to or remove from selection |
+| Grid   | ⌘A                      | Select all                      |
 | Grid   | Enter, Space, dbl-click | Open in viewer                  |
 | Grid   | ⌘+ / ⌘− / pinch         | Thumbnail size                  |
 | Grid   | ⌘F                      | Filter by name                  |
-| Grid   | ⌘⌫                      | Move to Trash                   |
-| Grid   | 1–4                     | Move to sort folder             |
-| Grid   | ⌘-click                 | Mark videos to stitch, in order |
-| Grid   | ⌘J                      | Stitch marked videos            |
-| Grid   | Esc                     | Clear marks                     |
+| Grid   | ⌘⌫                      | Move selection to Trash         |
+| Grid   | 1–4                     | Move selection to sort folder   |
+| Grid   | ⌘J                      | Stitch selected videos          |
+| Grid   | Esc                     | Clear selection                 |
 | Viewer | ← → / Space / swipe     | Previous / next                 |
 | Viewer | Scroll with ⌘ or pinch  | Zoom at cursor                  |
 | Viewer | Double-click, 0, 1      | Toggle zoom, fit, actual pixels |
-| Viewer | I                       | Info and camera details         |
+| Viewer | I                       | Info and camera details (photos) |
+| Video  | Space / K, click video  | Play / pause                    |
+| Video  | J / L                   | Back / forward 5 seconds        |
+| Video  | M                       | Mute / unmute                   |
+| Video  | I / O                   | Mark in / out point             |
+| Video  | ⌥-click a section       | Remove that section             |
 | Viewer | B                       | Cycle backdrop (black, graphite, grey) |
 | Viewer | S                       | Slideshow                       |
 | Viewer | F                       | Full screen                     |
@@ -46,17 +53,37 @@ Pass a folder or file to open it directly: `looky ~/Pictures/Trip`.
 
 Click the sort folders button in the toolbar and name up to four folders. Pressing 1–4 on a selected photo or video moves it into that folder inside the open folder, creating the folder if needed, and selects the next item. A name clash gets a numbered suffix. ⌘Z undoes sort moves and moves to the Trash, newest first, putting each file back where it was and removing any sort folder the move created if it is now empty. When slot 1 is set, it replaces the viewer's actual-pixels shortcut.
 
+Select several items with ⇧-click or ⇧ + arrows for a range, ⌘-click to add or remove one, or ⌘A for everything shown. A bar at the bottom shows what is selected, and 1–4, ⌘⌫ and the bar's buttons act on the whole selection at once. One ⌘Z puts the whole batch back and selects it again. A plain click or arrow key goes back to a single item. While a batch runs, its tiles dim and a progress bar counts the files, so long moves on a slow card never look frozen.
+
+## RAW photos
+
+NEF and DNG files open like any other photo. When the current view contains RAW photos, an Extract JPEGs button appears next to the folder name and saves a JPEG of each into a `JPEG` folder beside it, as a background job you can follow or cancel in Jobs. It copies the camera's full-size preview without re-compressing, adds the RAW's EXIF (camera, lens, capture date, orientation) and keeps the file date. Files already extracted are skipped, so it is safe to run again.
+
+## Editing
+
+Every video in the viewer opens in edit mode. The footer holds the only playback controls: play, skip 5 seconds back or forward, mute, playback speed (0.25× to 2×), and a timeline that doubles as the scrubber. Videos start muted each time Looky launches; unmuting lasts for the rest of that session. Press I to mark an in point and O to mark an out point; repeat for as many sections as you like. Overlapping sections merge, clicking or dragging the timeline seeks, and ⌥-clicking a section removes it. Marks are kept per video until you clear them.
+
+The footer offers three exports, each a background job saved next to the original, which is never touched:
+
+- **Merge selected** joins the selected sections into one video, “<name> edit”.
+- **Remove selected** leaves the selected sections out and joins the rest, “<name> cut”.
+- **Save as clips** saves each section as its own file, “<name> clip 1”, “<name> clip 2” and so on, rendering up to three at once.
+
+Cuts are re-encoded so they land on the exact frame, keeping the source's resolution, frame rate, codec, colour tags and audio layout.
+
 ## Stitching
 
-⌘-click videos in the grid to mark them. Each mark shows its order, and the first is the key: the stitched video takes the key's resolution, frame rate, codec, colour tags and audio layout. Clips with a different shape are letterboxed, and clips without sound get silence. If every clip already matches, the stitch is a fast lossless copy. The result is saved next to the key as “<name> stitched”.
+Select videos in the grid with ⌘-click, in the order to stitch them, or ⇧-click for a range. When only videos are selected, each shows its order, and the first is the key: the stitched video takes the key's resolution, frame rate, codec, colour tags and audio layout. Clips with a different shape are letterboxed, and clips without sound get silence. If every clip already matches, the stitch is a fast lossless copy. The result is saved next to the key as “<name> stitched”.
 
 Stitches run as background jobs, side by side. The Jobs button in the toolbar shows how many are running and opens their progress, where each job can be cancelled. Cancelling stops ffmpeg and deletes the partial file; quitting the app cancels everything still running. ffmpeg and ffprobe ship inside the app, so users install nothing.
 
 ## How it stays fast
 
-- Folder scans run in parallel and read only image headers for dimensions and EXIF orientation.
+- Folder scans run in parallel and read only image headers for dimensions and EXIF orientation. While a folder is read, its subtitle counts up ("Reading 640 of 1,418…").
+- Memory cards and other external drives are read one request at a time. Some card readers, such as Lexar's CFexpress reader, stall for about 40 seconds when several files are read at once; one at a time, a card of 1,400 NEFs scans in about 5 seconds. Decoding still runs in parallel, so only the reading waits in line, and the viewer, video playback and the info panel go ahead of queued thumbnails. The internal disk is read in parallel as before.
 - Thumbnails come from a `thumb://` protocol backed by a worker pool. The newest request is served first, so what's on screen wins while you scroll.
 - JPEGs are decoded at reduced scale (DCT scaling), and results are cached on disk, keyed by path, size and mtime; past 1 GB the oldest entries are pruned at launch.
+- RAW photos (NEF, DNG) use the JPEG previews cameras embed in the file: a lightweight TIFF reader finds them without loading the whole file, thumbnails decode the smallest preview that is big enough, and the viewer shows the full-size one. When a file only carries a small preview, macOS renders the RAW once with `sips` and the result is cached. Orientation is written into the served JPEG, so nothing is re-encoded.
 - Video frames come from the bundled `ffmpeg`. On macOS, QuickLook covers video and HEIC.
 - Videos play through a `media://` protocol that serves range requests in chunks of up to 16 MB. Tauri's built-in asset protocol caps responses at 1 MB, which starves the decoder on high-bitrate files: the picture freezes while the clock keeps running.
 - The grid is a virtualized justified layout. Only rows near the viewport exist in the DOM.

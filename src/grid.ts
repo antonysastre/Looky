@@ -7,6 +7,7 @@ const PADDING = 12;
 const OVERSCAN = 800;
 const HEADER_HEIGHT = 48;
 const STICKY_HEIGHT = 36;
+const GLIDE_MS = 200;
 
 export interface Section extends Span {
   path: string[];
@@ -27,6 +28,14 @@ export class Grid {
   private rowOf: number[] = [];
   private tiles = new Map<number, HTMLElement>();
   private headers = new Map<number, HTMLElement>();
+  private spareTiles = new Map<string, HTMLElement>();
+  private spareHeaders = new Map<string, HTMLElement>();
+  private glideTimer = 0;
+  private indexOf = new Map<string, number>();
+  private markOrder = new Map<string, number>();
+  private numbered = false;
+  private pivot: string | null = null;
+  private pending = new Set<string>();
   private canvas: HTMLElement;
   private sticky: HTMLElement;
   private stickySection = -1;
@@ -45,6 +54,7 @@ export class Grid {
     this.canvas.className = "grid-canvas";
     this.canvas.setAttribute("role", "grid");
     this.canvas.setAttribute("aria-label", "Media");
+    this.canvas.setAttribute("aria-multiselectable", "true");
     scroller.append(this.canvas);
 
     this.sticky = document.createElement("div");
@@ -62,9 +72,11 @@ export class Grid {
     this.canvas.addEventListener("click", (e) => {
       if (this.followLink(e)) return;
       const tile = (e.target as HTMLElement).closest<HTMLElement>(".tile");
-      if (!tile) return;
+      const adding = e.metaKey || e.ctrlKey;
+      if (!tile) return void (!adding && !e.shiftKey && this.clearMarks());
       const index = Number(tile.dataset.index);
-      if (e.metaKey || e.ctrlKey) return this.toggleMark(index);
+      if (e.shiftKey) return this.extendTo(index, adding, false);
+      if (adding) return this.toggleMark(index);
       this.clearMarks();
       this.select(index, false);
     });
@@ -75,21 +87,40 @@ export class Grid {
   }
 
   setItems(items: MediaItem[], selected = -1, sections: Section[] = [], keepScroll = false) {
+    for (const tile of this.tiles.values()) {
+      if (tile.classList.contains("loaded")) this.spareTiles.set(tile.dataset.path!, tile);
+      else tile.remove();
+    }
+    this.tiles.clear();
     this.items = items;
     this.sections = sections;
-    for (const tile of this.tiles.values()) tile.remove();
-    this.tiles.clear();
     this.stickySection = -1;
     this.selected = Math.min(selected, items.length - 1);
-    const paths = new Set(items.map((i) => i.path));
-    const kept = this.marked.filter((p) => paths.has(p));
-    if (kept.length !== this.marked.length) {
-      this.marked = kept;
-      this.opts.onMarks([...kept]);
-    }
-    if (!keepScroll) this.scroller.scrollTop = 0;
+    this.indexOf = new Map(items.map((item, i) => [item.path, i]));
+    if (this.pivot && !this.indexOf.has(this.pivot)) this.pivot = null;
+    const kept = this.marked.filter((p) => this.indexOf.has(p));
+    const dropped = kept.length !== this.marked.length;
+    this.marked = kept;
+    this.indexMarks();
+    if (dropped) this.opts.onMarks([...kept]);
+    if (keepScroll) this.glide();
+    else this.scroller.scrollTop = 0;
     this.relayout();
+    for (const tile of this.spareTiles.values()) tile.remove();
+    this.spareTiles.clear();
     if (this.selected >= 0) this.reveal(this.selected, keepScroll ? "nearest" : "center");
+  }
+
+  rename(from: string, to: string) {
+    for (const tile of this.tiles.values()) {
+      if (tile.dataset.path === from) tile.dataset.path = to;
+    }
+  }
+
+  private glide() {
+    this.canvas.classList.add("settling");
+    clearTimeout(this.glideTimer);
+    this.glideTimer = window.setTimeout(() => this.canvas.classList.remove("settling"), GLIDE_MS + 40);
   }
 
   setRowHeight(height: number) {
@@ -130,75 +161,139 @@ export class Grid {
     this.layout.rows.forEach((row, r) => row.cells.forEach((c) => (this.rowOf[c.index] = r)));
     this.canvas.style.height = `${this.layout.height}px`;
     for (const [index, tile] of this.tiles) this.place(tile, index);
-    for (const header of this.headers.values()) header.remove();
+    for (const header of this.headers.values()) this.spareHeaders.set(header.dataset.key!, header);
     this.headers.clear();
     this.render();
+    for (const header of this.spareHeaders.values()) header.remove();
+    this.spareHeaders.clear();
   }
 
   select(index: number, scroll = true) {
     if (index < 0 || index >= this.items.length) return;
+    this.focus(index, scroll);
+    this.pivot = this.items[index].path;
+  }
+
+  private focus(index: number, scroll: boolean) {
     this.tiles.get(this.selected)?.classList.remove("selected");
     this.selected = index;
-    const tile = this.tiles.get(index);
-    tile?.classList.add("selected");
+    this.tiles.get(index)?.classList.add("selected");
     if (scroll) this.reveal(index);
   }
 
   toggleMark(index: number) {
     const item = this.items[index];
-    const anchor = this.items[this.selected];
-    if (!this.marked.length && anchor && anchor !== item && anchor.kind === item.kind) {
-      this.marked.push(anchor.path);
+    const focused = this.items[this.selected];
+    if (!this.marked.length && focused && focused !== item && focused.kind === item.kind) {
+      this.marked.push(focused.path);
     }
     const at = this.marked.indexOf(item.path);
     if (at >= 0) this.marked.splice(at, 1);
     else this.marked.push(item.path);
     this.select(index, false);
-    this.paintMarks();
+    this.syncMarks();
+  }
+
+  extendTo(index: number, adding = false, scroll = true) {
+    if (index < 0 || index >= this.items.length) return;
+    const from = this.pivot === null ? -1 : (this.indexOf.get(this.pivot) ?? -1);
+    const start = from >= 0 ? from : this.selected >= 0 ? this.selected : index;
+    const step = index >= start ? 1 : -1;
+    const range: string[] = [];
+    for (let i = start; i !== index + step; i += step) range.push(this.items[i].path);
+    const inRange = new Set(range);
+    this.marked = adding ? [...this.marked.filter((p) => !inRange.has(p)), ...range] : range;
+    this.focus(index, scroll);
+    this.pivot = this.items[start].path;
+    this.syncMarks();
+  }
+
+  jump(index: number, extend = false) {
+    if (extend) return this.extendTo(index);
+    this.clearMarks();
+    this.select(index);
+  }
+
+  selectAll() {
+    if (!this.items.length) return;
+    this.marked = this.items.map((i) => i.path);
+    if (this.selected < 0) this.select(this.anchorIndex(), false);
+    this.syncMarks();
+  }
+
+  setPending(paths: string[], on: boolean) {
+    for (const path of paths) {
+      if (on) this.pending.add(path);
+      else this.pending.delete(path);
+    }
+    for (const [index, tile] of this.tiles) tile.classList.toggle("pending", this.pending.has(this.items[index].path));
+  }
+
+  setMarks(paths: string[]) {
+    this.marked = paths.filter((p) => this.indexOf.has(p));
+    this.syncMarks();
   }
 
   clearMarks() {
     if (!this.marked.length) return;
     this.marked = [];
-    this.paintMarks();
+    this.syncMarks();
   }
 
-  private paintMarks() {
+  private indexMarks() {
+    this.markOrder = new Map(this.marked.map((path, order) => [path, order]));
+    this.numbered =
+      this.marked.length > 0 && this.marked.every((p) => this.items[this.indexOf.get(p) ?? -1]?.kind === "video");
+  }
+
+  private syncMarks() {
+    this.indexMarks();
     for (const [index, tile] of this.tiles) this.paintMark(tile, index);
     this.opts.onMarks([...this.marked]);
   }
 
   private paintMark(tile: HTMLElement, index: number) {
-    const order = this.marked.indexOf(this.items[index].path);
+    const order = this.markOrder.get(this.items[index].path) ?? -1;
     tile.classList.toggle("marked", order >= 0);
     tile.setAttribute("aria-selected", String(order >= 0));
     let badge = tile.querySelector<HTMLElement>(".mark-badge");
     if (order < 0) return badge?.remove();
     if (!badge) {
       badge = document.createElement("span");
-      badge.className = "mark-badge";
       tile.append(badge);
     }
+    if (!this.numbered) {
+      if (badge.classList.contains("check")) return;
+      badge.className = "mark-badge check";
+      badge.innerHTML = icons.check;
+      badge.title = "";
+      return;
+    }
+    badge.className = order === 0 ? "mark-badge key" : "mark-badge";
     badge.textContent = String(order + 1);
-    badge.classList.toggle("key", order === 0);
     badge.title = order === 0 ? "Key video: the result uses its format" : "";
   }
 
-  move(direction: "left" | "right" | "up" | "down") {
+  move(direction: "left" | "right" | "up" | "down", extend = false) {
     if (!this.items.length) return;
     if (this.selected < 0) return this.select(this.anchorIndex());
-    if (direction === "left") return this.select(Math.max(0, this.selected - 1));
-    if (direction === "right") return this.select(Math.min(this.items.length - 1, this.selected + 1));
+    const target = this.neighbour(direction);
+    if (extend) return this.extendTo(target);
+    this.clearMarks();
+    this.select(target);
+  }
 
+  private neighbour(direction: "left" | "right" | "up" | "down") {
+    if (direction === "left") return Math.max(0, this.selected - 1);
+    if (direction === "right") return Math.min(this.items.length - 1, this.selected + 1);
     const rows = this.layout.rows;
     const r = this.rowOf[this.selected] + (direction === "up" ? -1 : 1);
-    if (r < 0 || r >= rows.length) return;
+    if (r < 0 || r >= rows.length) return this.selected;
     const current = rows[this.rowOf[this.selected]].cells.find((c) => c.index === this.selected)!;
     const center = current.left + current.width / 2;
-    const target = rows[r].cells.reduce((best, c) =>
+    return rows[r].cells.reduce((best, c) =>
       Math.abs(c.left + c.width / 2 - center) < Math.abs(best.left + best.width / 2 - center) ? c : best,
-    );
-    this.select(target.index);
+    ).index;
   }
 
   page(direction: 1 | -1) {
@@ -271,9 +366,9 @@ export class Grid {
     }
     for (const index of wanted) {
       if (!this.tiles.has(index)) {
-        const tile = this.createTile(index);
+        const tile = this.adoptTile(index) ?? this.createTile(index);
         this.tiles.set(index, tile);
-        this.canvas.append(tile);
+        if (!tile.isConnected) this.canvas.append(tile);
       }
     }
 
@@ -281,10 +376,10 @@ export class Grid {
       const inView = header.top + HEADER_HEIGHT > top && header.top < bottom;
       const el = this.headers.get(h);
       if (inView && !el) {
-        const created = this.createHeader(header.section);
+        const created = this.adoptHeader(header.section) ?? this.createHeader(header.section);
         created.style.transform = `translateY(${header.top}px)`;
         this.headers.set(h, created);
-        this.canvas.append(created);
+        if (!created.isConnected) this.canvas.append(created);
       } else if (!inView && el) {
         el.remove();
         this.headers.delete(h);
@@ -314,6 +409,16 @@ export class Grid {
     const el = document.createElement("h2");
     el.className = "section-header";
     el.style.height = `${HEADER_HEIGHT}px`;
+    el.dataset.key = sectionKey(this.sections[section]);
+    this.fillHeader(el, this.sections[section]);
+    return el;
+  }
+
+  private adoptHeader(section: number) {
+    const key = sectionKey(this.sections[section]);
+    const el = this.spareHeaders.get(key);
+    if (!el) return null;
+    this.spareHeaders.delete(key);
     this.fillHeader(el, this.sections[section]);
     return el;
   }
@@ -361,15 +466,33 @@ export class Grid {
     tile.style.height = `${row.height}px`;
   }
 
+  private adoptTile(index: number) {
+    const item = this.items[index];
+    const tile = this.spareTiles.get(item.path);
+    if (!tile || tile.dataset.modified !== String(item.modified)) return null;
+    this.spareTiles.delete(item.path);
+    tile.dataset.index = String(index);
+    tile.setAttribute("aria-label", item.name);
+    tile.title = item.name;
+    tile.classList.toggle("selected", index === this.selected);
+    tile.classList.toggle("pending", this.pending.has(item.path));
+    this.place(tile, index);
+    if (this.marked.length || tile.classList.contains("marked")) this.paintMark(tile, index);
+    return tile;
+  }
+
   private createTile(index: number) {
     const item = this.items[index];
     const tile = document.createElement("div");
     tile.className = "tile";
     tile.dataset.index = String(index);
+    tile.dataset.path = item.path;
+    tile.dataset.modified = String(item.modified);
     tile.setAttribute("role", "gridcell");
     tile.setAttribute("aria-label", item.name);
     tile.title = item.name;
     if (index === this.selected) tile.classList.add("selected");
+    if (this.pending.has(item.path)) tile.classList.add("pending");
     this.place(tile, index);
     if (this.marked.length) this.paintMark(tile, index);
 
@@ -414,4 +537,8 @@ export class Grid {
       tile.classList.add("loaded");
     }
   }
+}
+
+function sectionKey(section: Section) {
+  return section.path.join("/");
 }
