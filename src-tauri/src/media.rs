@@ -14,6 +14,7 @@ pub fn denied() -> Response<Vec<u8>> {
 }
 
 fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Response<Vec<u8>>> {
+    let _io = crate::disk::urgent(path);
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let mime = mime_of(path);

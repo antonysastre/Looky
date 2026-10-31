@@ -1,7 +1,7 @@
-use crate::scan::{extension, kind_of, orientation, Kind};
+use crate::scan::{extension, kind_of, orientation_in, Kind};
 use image::{DynamicImage, GrayImage, ImageReader, RgbImage};
 use std::fs::File;
-use std::io::{BufReader, Cursor};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
@@ -65,13 +65,37 @@ impl Thumbs {
         Self { dir, queue }
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn enqueue(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
+        self.submit(move |dir| load_or_render(dir, &path), done);
+    }
+
+    pub fn enqueue_full(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
+        self.submit(
+            move |dir| {
+                let _io = crate::disk::urgent(&path);
+                let bytes = crate::raw::full_jpeg(&path, dir, &cache_key(&path)?)?;
+                Some(Thumb {
+                    mime: "image/jpeg",
+                    bytes,
+                })
+            },
+            done,
+        );
+    }
+
+    fn submit(
+        &self,
+        work: impl FnOnce(&Path) -> Option<Thumb> + Send + 'static,
+        done: impl FnOnce(Option<Thumb>) + Send + 'static,
+    ) {
         let dir = self.dir.clone();
         self.queue.jobs.lock().unwrap().push(Box::new(move || {
-            let thumb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                load_or_render(&dir, &path)
-            }))
-            .unwrap_or_default();
+            let thumb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&dir)))
+                .unwrap_or_default();
             done(thumb)
         }));
         self.queue.ready.notify_one();
@@ -123,7 +147,7 @@ fn fnv(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-fn cache_key(path: &Path) -> Option<String> {
+pub(crate) fn cache_key(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta
         .modified()
@@ -153,10 +177,20 @@ fn load_or_render(dir: &Path, path: &Path) -> Option<Thumb> {
         });
     }
 
-    let bytes = match kind_of(path)? {
-        Kind::Image => render_image(path).or_else(|| system_thumbnail(path, dir, &key)),
-        Kind::Video => ffmpeg_frame(path).or_else(|| system_thumbnail(path, dir, &key)),
-    }?;
+    let kind = kind_of(path)?;
+    let rendered = match kind {
+        Kind::Image if crate::raw::is_raw(path) => render_raw(path),
+        Kind::Image => render_image(path),
+        Kind::Video => None,
+    };
+    let bytes = rendered.or_else(|| {
+        let _io = crate::disk::exclusive(path);
+        match kind {
+            Kind::Video => ffmpeg_frame(path),
+            Kind::Image => None,
+        }
+        .or_else(|| system_thumbnail(path, dir, &key))
+    })?;
 
     let tmp = dir.join(format!("{key}.tmp"));
     if std::fs::write(&tmp, &bytes).is_ok() {
@@ -168,19 +202,27 @@ fn load_or_render(dir: &Path, path: &Path) -> Option<Thumb> {
     })
 }
 
-fn render_image(path: &Path) -> Option<Vec<u8>> {
-    let orient = orientation(path);
-    let (bw, bh) = if matches!(orient, 5..=8) {
+fn bounds(orientation: u32) -> (u32, u32) {
+    if matches!(orientation, 5..=8) {
         (BOX_H, BOX_W)
     } else {
         (BOX_W, BOX_H)
+    }
+}
+
+fn render_image(path: &Path) -> Option<Vec<u8>> {
+    let bytes = {
+        let _io = crate::disk::exclusive(path);
+        std::fs::read(path).ok()?
     };
+    let orient = orientation_in(path, &mut Cursor::new(&bytes));
+    let (bw, bh) = bounds(orient);
 
     let ext = extension(path);
     let decoded = if ext == "jpg" || ext == "jpeg" {
-        decode_jpeg_scaled(path, bw, bh).or_else(|| decode_generic(path))
+        decode_jpeg_scaled(Cursor::new(&bytes), bw, bh).or_else(|| decode_generic(&bytes))
     } else {
-        decode_generic(path)
+        decode_generic(&bytes)
     }?;
 
     let thumb = if decoded.width() > bw || decoded.height() > bh {
@@ -191,18 +233,34 @@ fn render_image(path: &Path) -> Option<Vec<u8>> {
     encode(apply_orientation(thumb, orient))
 }
 
-fn decode_generic(path: &Path) -> Option<DynamicImage> {
-    ImageReader::open(path)
-        .ok()?
+fn render_raw(path: &Path) -> Option<Vec<u8>> {
+    let (orientation, bytes) = {
+        let _io = crate::disk::exclusive(path);
+        let raw = crate::raw::inspect(path)?;
+        let (bw, bh) = bounds(raw.orientation);
+        let preview = raw.thumbnail_preview(bw, bh)?;
+        (raw.orientation, crate::raw::read_preview(path, &preview)?)
+    };
+    let (bw, bh) = bounds(orientation);
+    let decoded = decode_jpeg_scaled(Cursor::new(bytes), bw, bh)?;
+    let thumb = if decoded.width() > bw || decoded.height() > bh {
+        decoded.thumbnail(bw, bh)
+    } else {
+        decoded
+    };
+    encode(apply_orientation(thumb, orientation))
+}
+
+fn decode_generic(bytes: &[u8]) -> Option<DynamicImage> {
+    ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
         .decode()
         .ok()
 }
 
-fn decode_jpeg_scaled(path: &Path, bw: u32, bh: u32) -> Option<DynamicImage> {
-    let file = File::open(path).ok()?;
-    let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(file));
+fn decode_jpeg_scaled(reader: impl std::io::Read, bw: u32, bh: u32) -> Option<DynamicImage> {
+    let mut decoder = jpeg_decoder::Decoder::new(reader);
     decoder.read_info().ok()?;
     let info = decoder.info()?;
     let scale = (bw as f32 / info.width as f32).max(bh as f32 / info.height as f32);

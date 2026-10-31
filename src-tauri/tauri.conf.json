@@ -50,7 +50,7 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp"],
+        "ext": ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "nef", "dng"],
         "name": "Image",
         "role": "Viewer"
       },

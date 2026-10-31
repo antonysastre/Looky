@@ -1,16 +1,18 @@
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 const IMAGE_EXTS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "ico", "avif", "heic", "heif", "svg",
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "ico", "avif", "heic", "heif",
+    "svg", "nef", "dng",
 ];
 const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov", "webm", "ogv"];
-const EXIF_EXTS: &[&str] = &["jpg", "jpeg", "tif", "tiff", "heic", "heif"];
+const EXIF_EXTS: &[&str] = &["jpg", "jpeg", "tif", "tiff", "heic", "heif", "nef", "dng"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,17 +63,26 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|n| n.starts_with('.'))
 }
 
+fn has_exif(path: &Path) -> bool {
+    EXIF_EXTS.contains(&extension(path).as_str())
+}
+
 pub fn orientation(path: &Path) -> u32 {
-    if !EXIF_EXTS.contains(&extension(path).as_str()) {
+    if !has_exif(path) {
         return 1;
     }
     File::open(path)
+        .map(|f| orientation_in(path, &mut BufReader::new(f)))
+        .unwrap_or(1)
+}
+
+pub fn orientation_in(path: &Path, reader: &mut (impl BufRead + Seek)) -> u32 {
+    if !has_exif(path) {
+        return 1;
+    }
+    exif::Reader::new()
+        .read_from_container(reader)
         .ok()
-        .and_then(|f| {
-            exif::Reader::new()
-                .read_from_container(&mut BufReader::new(f))
-                .ok()
-        })
         .and_then(|exif| {
             exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
                 .and_then(|f| f.value.get_uint(0))
@@ -88,13 +99,17 @@ fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
+    let raw = kind == Kind::Image && crate::raw::is_raw(&path);
     let (mut width, mut height) = match kind {
+        Kind::Image if raw => crate::raw::inspect(&path)
+            .and_then(|r| r.display_size())
+            .unwrap_or((0, 0)),
         Kind::Image => imagesize::size(&path)
             .map(|s| (s.width as u32, s.height as u32))
             .unwrap_or((0, 0)),
         Kind::Video => crate::video::dimensions(&path, &extension(&path)).unwrap_or((0, 0)),
     };
-    if kind == Kind::Image && matches!(orientation(&path), 5..=8) {
+    if kind == Kind::Image && !raw && matches!(orientation(&path), 5..=8) {
         std::mem::swap(&mut width, &mut height);
     }
 
@@ -109,7 +124,11 @@ fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
     })
 }
 
-pub fn scan(dir: &Path, recursive: bool) -> Result<Vec<MediaItem>, String> {
+pub fn scan(
+    dir: &Path,
+    recursive: bool,
+    on_progress: impl Fn(usize, usize) + Sync,
+) -> Result<Vec<MediaItem>, String> {
     let walker = WalkDir::new(dir)
         .min_depth(1)
         .max_depth(if recursive { usize::MAX } else { 1 })
@@ -138,10 +157,21 @@ pub fn scan(dir: &Path, recursive: bool) -> Result<Vec<MediaItem>, String> {
         }
     }
 
-    Ok(candidates
-        .into_par_iter()
-        .filter_map(|(path, kind)| describe(path, kind))
-        .collect())
+    let total = candidates.len();
+    let done = AtomicUsize::new(0);
+    let describe_one = |(path, kind): (PathBuf, Kind)| {
+        let item = describe(path, kind);
+        on_progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+        item
+    };
+    Ok(if crate::disk::is_external(dir) {
+        candidates.into_iter().filter_map(describe_one).collect()
+    } else {
+        candidates
+            .into_par_iter()
+            .filter_map(describe_one)
+            .collect()
+    })
 }
 
 pub fn exif_fields(path: &Path) -> Vec<ExifField> {
