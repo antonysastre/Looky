@@ -65,10 +65,6 @@ impl Job<'_> {
             .is_none_or(|slot| slot.cancelled)
     }
 
-    pub(crate) fn cancel(&self) {
-        self.running.cancel(self.id);
-    }
-
     pub(crate) fn claim(&self, output: PathBuf) {
         if let Some(slot) = self.running.0.lock().unwrap().get_mut(&self.id) {
             slot.outputs.push(output);

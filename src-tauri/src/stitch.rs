@@ -122,13 +122,13 @@ fn reencode(clips: &[Clip], ext: &str) -> Vec<String> {
         };
         parts.push(Part {
             video: format!(
-                "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps},format={pix}"
+                "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps},format={pix}"
             ),
             audio: source,
             duration: clip.duration,
         });
     }
-    args.extend(concat_filter(&parts, &audio));
+    args.extend(concat_filter("", &parts, &audio));
     args.extend(key.encoder_args(webm));
     args
 }

@@ -67,9 +67,9 @@ The footer offers three exports, each a background job saved next to the origina
 
 - **Merge selected** joins the selected sections into one video, “<name> edit”.
 - **Remove selected** leaves the selected sections out and joins the rest, “<name> cut”.
-- **Save as clips** saves each section as its own file, “<name> clip 1”, “<name> clip 2” and so on, rendering up to three at once.
+- **Save as clips** saves each section as its own file, “<name> clip 1”, “<name> clip 2” and so on, rendering up to three at once. If one clip fails, the others are kept and the message says how many failed.
 
-Cuts are re-encoded so they land on the exact frame, keeping the source's resolution, frame rate, codec, colour tags and audio layout.
+Cuts are re-encoded so they land on the exact frame, keeping the source's resolution, frame rate, colour tags and audio layout. HEVC stays HEVC (10-bit stays 10-bit), WebM becomes VP9 with Opus, and everything else becomes H.264 with AAC. An HEVC `.m4v` is saved as `.mp4`, because the `.m4v` format can't hold HEVC. Sections shorter than two frames are skipped, and the end of the video is where its picture ends, so a cut never asks for a stretch with no frames in it.
 
 ## Stitching
 
@@ -80,10 +80,10 @@ Stitches run as background jobs, side by side. The Jobs button in the toolbar sh
 ## How it stays fast
 
 - Folder scans run in parallel and read only image headers for dimensions and EXIF orientation. While a folder is read, its subtitle counts up ("Reading 640 of 1,418…").
-- Memory cards and other external drives are read one request at a time. Some card readers, such as Lexar's CFexpress reader, stall for about 40 seconds when several files are read at once; one at a time, a card of 1,400 NEFs scans in about 5 seconds. Decoding still runs in parallel, so only the reading waits in line, and the viewer, video playback and the info panel go ahead of queued thumbnails. The internal disk is read in parallel as before.
+- Memory cards and other external drives are read one request at a time. Some card readers, such as Lexar's CFexpress reader, stall for about 40 seconds when several files are read at once; one at a time, a card of 1,400 NEFs scans in about 5 seconds. Only the reading waits in line: decoding runs in parallel, RAW renders and Quick Look thumbnails work from a local copy, and a video edit first copies the clip to the internal disk in 16 MB turns so browsing the card carries on meanwhile. The viewer, video playback and the info panel go ahead of queued thumbnails. The internal disk is read in parallel as before.
 - Thumbnails come from a `thumb://` protocol backed by a worker pool. The newest request is served first, so what's on screen wins while you scroll.
 - JPEGs are decoded at reduced scale (DCT scaling), and results are cached on disk, keyed by path, size and mtime; past 1 GB the oldest entries are pruned at launch.
-- RAW photos (NEF, DNG) use the JPEG previews cameras embed in the file: a lightweight TIFF reader finds them without loading the whole file, thumbnails decode the smallest preview that is big enough, and the viewer shows the full-size one. When a file only carries a small preview, macOS renders the RAW once with `sips` and the result is cached. Orientation is written into the served JPEG, so nothing is re-encoded.
+- RAW photos (NEF, DNG) use the JPEG previews cameras embed in the file: a lightweight TIFF reader finds them without loading the whole file, thumbnails decode the smallest preview that is big enough, and the viewer shows the full-size one. When a file only carries a small preview, macOS renders the RAW once with `sips` and the viewer caches the result. The viewer asks for the photo on screen before its neighbours, and EXIF is read from the first megabyte of the file rather than the whole RAW. Orientation is written into the served JPEG, so nothing is re-encoded.
 - Video frames come from the bundled `ffmpeg`. On macOS, QuickLook covers video and HEIC.
 - Videos play through a `media://` protocol that serves range requests in chunks of up to 16 MB. Tauri's built-in asset protocol caps responses at 1 MB, which starves the decoder on high-bitrate files: the picture freezes while the clock keeps running.
 - The grid is a virtualized justified layout. Only rows near the viewport exist in the DOM.

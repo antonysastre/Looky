@@ -588,14 +588,21 @@ function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
   const count = `${sections.length} section${sections.length === 1 ? "" : "s"}`;
   const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(parentDir(item.path))}`);
   toast(`${label.doing} ${count}…`);
-  track(job, editVideo(job.id, item.path, sections, mode).finally(() => activeJobs.delete(signature)), "export");
+  let note = "";
+  const work = editVideo(job.id, item.path, sections, mode)
+    .then((result) => {
+      if (result.failed) note = ` · ${result.failed} failed: ${result.error}`;
+      return result.outputs;
+    })
+    .finally(() => activeJobs.delete(signature));
+  track(job, work, "export", () => note);
 }
 
-function track(job: Job, work: Promise<string[]>, verb: string) {
+function track(job: Job, work: Promise<string[]>, verb: string, note = () => "") {
   work.then(
     (outputs) => {
       jobs.finish(job, outputs[0]);
-      toast(outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`);
+      toast(`${outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`}${note()}`);
       if (outputs.some(inView)) rescan();
     },
     (error) => failJob(job, error, verb),

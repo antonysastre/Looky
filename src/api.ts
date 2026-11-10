@@ -43,8 +43,14 @@ export interface Section {
   end: number;
 }
 
+export interface Edited {
+  outputs: string[];
+  failed: number;
+  error: string | null;
+}
+
 export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode) =>
-  invoke<string[]>("edit_video", { id, path, sections, mode });
+  invoke<Edited>("edit_video", { id, path, sections, mode });
 
 export const JOB_CANCELLED = "Cancelled";
 

@@ -39,6 +39,7 @@ struct Stream {
     codec_type: String,
     codec_name: Option<String>,
     profile: Option<String>,
+    duration: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     pix_fmt: Option<String>,
@@ -113,7 +114,7 @@ impl Clip {
         }
     }
 
-    fn fps(&self) -> f64 {
+    pub(crate) fn fps(&self) -> f64 {
         rate(&self.video.avg_frame_rate)
             .or_else(|| rate(&self.video.r_frame_rate))
             .unwrap_or(30.0)
@@ -160,6 +161,7 @@ impl Clip {
         match self.ext.as_str() {
             "webm" => "webm",
             "ogv" => "mp4",
+            "m4v" if self.is_hevc() => "mp4",
             other => other,
         }
     }
@@ -249,35 +251,47 @@ impl Clip {
         let pix = self.pixel_format(webm);
         let audio = self.audio_format(webm);
 
-        let mut args: Vec<String> = Vec::new();
-        let mut parts = Vec::new();
-        for (i, (start, end)) in spans.iter().enumerate() {
-            args.extend([
-                "-ss".to_string(),
-                format!("{start:.3}"),
-                "-t".to_string(),
-                format!("{:.3}", end - start),
-                "-i".to_string(),
-                self.path.to_string_lossy().into_owned(),
-            ]);
-            parts.push(Part {
-                video: format!(
-                    "setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={fps},format={pix}"
-                ),
-                audio: format!("[{i}:a:0]"),
-                duration: end - start,
-            });
+        let first = spans.first().map_or(0.0, |s| s.0);
+        let last = spans.last().map_or(0.0, |s| s.1);
+        let mut args: Vec<String> = vec![
+            "-ss".to_string(),
+            format!("{first:.3}"),
+            "-t".to_string(),
+            format!("{:.3}", last - first),
+            "-i".to_string(),
+            self.path.to_string_lossy().into_owned(),
+        ];
+        let labels = |prefix: &str| -> String {
+            (0..spans.len()).map(|i| format!("[{prefix}{i}]")).collect()
+        };
+        let mut prelude = format!("[0:v:0]split={}{};", spans.len(), labels("s"));
+        if audio.is_some() {
+            prelude += &format!("[0:a:0]asplit={}{};", spans.len(), labels("t"));
         }
-        args.extend(concat_filter(&parts, &audio));
+        let parts: Vec<Part> = spans
+            .iter()
+            .enumerate()
+            .map(|(i, (start, end))| {
+                let (from, to) = (start - first, end - first);
+                Part {
+                    video: format!(
+                        "[s{i}]trim=start={from:.3}:end={to:.3},setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={fps},format={pix}"
+                    ),
+                    audio: format!("[t{i}]atrim=start={from:.3}:end={to:.3},asetpts=PTS-STARTPTS,"),
+                    duration: end - start,
+                }
+            })
+            .collect();
+        args.extend(concat_filter(&prelude, &parts, &audio));
         args.extend(self.encoder_args(webm));
         args
     }
 }
 
-pub(crate) fn concat_filter(parts: &[Part], audio: &Audio) -> Vec<String> {
-    let mut graph = String::new();
+pub(crate) fn concat_filter(prelude: &str, parts: &[Part], audio: &Audio) -> Vec<String> {
+    let mut graph = prelude.to_string();
     for (i, part) in parts.iter().enumerate() {
-        graph += &format!("[{i}:v:0]{}[v{i}];", part.video);
+        graph += &format!("{}[v{i}];", part.video);
         if let Some((rate, layout)) = audio {
             graph += &format!(
                 "{}aresample={rate},aformat=sample_rates={rate}:channel_layouts={layout},apad,atrim=duration={:.3},asetpts=N/SR/TB[a{i}];",
@@ -357,11 +371,12 @@ pub(crate) fn probe(path: &Path) -> Result<Clip, String> {
         .iter()
         .find(|s| s.codec_type == "audio")
         .cloned();
-    let duration = probe
-        .format
-        .and_then(|f| f.duration)
-        .and_then(|d| d.parse().ok())
-        .unwrap_or(0.0);
+    let seconds = |d: Option<String>| d.and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0);
+    let container = seconds(probe.format.and_then(|f| f.duration));
+    let duration = match (seconds(video.duration.clone()), container) {
+        (Some(v), Some(c)) => v.min(c),
+        (v, c) => v.or(c).unwrap_or(0.0),
+    };
     Ok(Clip {
         path: path.to_path_buf(),
         ext: crate::scan::extension(path),
