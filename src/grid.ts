@@ -10,6 +10,7 @@ const STICKY_HEIGHT = 36;
 const GLIDE_MS = 200;
 
 export interface Section extends Span {
+  key: string;
   path: string[];
   folders: (string | null)[];
   detail: string;
@@ -198,9 +199,8 @@ export class Grid {
     if (index < 0 || index >= this.items.length) return;
     const from = this.pivot === null ? -1 : (this.indexOf.get(this.pivot) ?? -1);
     const start = from >= 0 ? from : this.selected >= 0 ? this.selected : index;
-    const step = index >= start ? 1 : -1;
     const range: string[] = [];
-    for (let i = start; i !== index + step; i += step) range.push(this.items[i].path);
+    for (let i = Math.min(start, index); i <= Math.max(start, index); i++) range.push(this.items[i].path);
     const inRange = new Set(range);
     this.marked = adding ? [...this.marked.filter((p) => !inRange.has(p)), ...range] : range;
     this.focus(index, scroll);
@@ -409,13 +409,13 @@ export class Grid {
     const el = document.createElement("h2");
     el.className = "section-header";
     el.style.height = `${HEADER_HEIGHT}px`;
-    el.dataset.key = sectionKey(this.sections[section]);
+    el.dataset.key = this.sections[section].key;
     this.fillHeader(el, this.sections[section]);
     return el;
   }
 
   private adoptHeader(section: number) {
-    const key = sectionKey(this.sections[section]);
+    const key = this.sections[section].key;
     const el = this.spareHeaders.get(key);
     if (!el) return null;
     this.spareHeaders.delete(key);
@@ -478,7 +478,25 @@ export class Grid {
     tile.classList.toggle("pending", this.pending.has(item.path));
     this.place(tile, index);
     if (this.marked.length || tile.classList.contains("marked")) this.paintMark(tile, index);
+    this.watchShape(tile, item);
     return tile;
+  }
+
+  private watchShape(tile: HTMLElement, item: MediaItem) {
+    const media = tile.querySelector<HTMLImageElement | HTMLVideoElement>("img, video");
+    if (media instanceof HTMLImageElement) {
+      media.onload = () => {
+        tile.classList.add("loaded");
+        this.learnShape(item, media.naturalWidth, media.naturalHeight, true);
+      };
+      if (media.complete) this.learnShape(item, media.naturalWidth, media.naturalHeight, true);
+    } else if (media instanceof HTMLVideoElement) {
+      media.onloadeddata = () => {
+        tile.classList.add("loaded");
+        this.learnShape(item, media.videoWidth, media.videoHeight);
+      };
+      if (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) this.learnShape(item, media.videoWidth, media.videoHeight);
+    }
   }
 
   private createTile(index: number) {
@@ -500,13 +518,10 @@ export class Grid {
     img.decoding = "async";
     img.draggable = false;
     img.alt = "";
-    img.onload = () => {
-      tile.classList.add("loaded");
-      this.learnShape(item, img.naturalWidth, img.naturalHeight, true);
-    };
     img.onerror = () => this.fallback(tile, item);
-    img.src = thumbUrl(item);
     tile.append(img);
+    this.watchShape(tile, item);
+    img.src = thumbUrl(item);
 
     if (item.kind === "video") {
       const badge = document.createElement("span");
@@ -524,11 +539,8 @@ export class Grid {
       video.muted = true;
       video.preload = "metadata";
       video.src = `${mediaUrl(item.path)}#t=0.5`;
-      video.onloadeddata = () => {
-        tile.classList.add("loaded");
-        this.learnShape(item, video.videoWidth, video.videoHeight);
-      };
       tile.prepend(video);
+      this.watchShape(tile, item);
     } else {
       const label = document.createElement("span");
       label.className = "tile-ext";
@@ -539,6 +551,3 @@ export class Grid {
   }
 }
 
-function sectionKey(section: Section) {
-  return section.path.join("/");
-}

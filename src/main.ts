@@ -113,6 +113,7 @@ function arrange(items: MediaItem[]): { items: MediaItem[]; sections: Section[] 
   const ordered: MediaItem[] = [];
   for (const group of groups) {
     sections.push({
+      key: group.folder,
       start: ordered.length,
       end: ordered.length + group.items.length,
       path: folderSegments(group.folder),
@@ -164,6 +165,8 @@ grid.setRowHeight(state.rowHeight);
 const viewer = new Viewer(app, $("toolbar"), {
   onIndexChange: (index) => grid.select(index, false),
   onClose: (index) => {
+    const path = state.visible[index]?.path;
+    if (path && grid.marked.length && !grid.marked.includes(path)) grid.clearMarks();
     grid.select(index, false);
     grid.reveal(index);
     if (rescanPending) rescan();
@@ -205,7 +208,7 @@ stitchRun.addEventListener("click", startStitch);
 $("selection-clear").addEventListener("click", () => grid.clearMarks());
 const selectionTrash = $<HTMLButtonElement>("selection-trash");
 selectionTrash.innerHTML = `${icons.trash}<span>Move to Trash</span>`;
-selectionTrash.addEventListener("click", () => trashPaths(targets()));
+selectionTrash.addEventListener("click", () => trashTargets());
 listen<{ id: number; progress: number }>("job-progress", (e) => jobs.progress(e.payload.id, e.payload.progress));
 
 let reading = "";
@@ -407,8 +410,8 @@ function trashAt(index: number) {
   return path ? queue(() => trash([path])) : Promise.resolve();
 }
 
-function trashPaths(paths: string[]) {
-  if (paths.length) queue(() => trash(paths));
+function trashTargets() {
+  if (targets().length) queue(() => trash(targets()));
 }
 
 async function trash(paths: string[]) {
@@ -438,10 +441,9 @@ async function trash(paths: string[]) {
 }
 
 function sortInto(slot: number) {
-  const paths = targets();
-  if (!paths.length) return;
+  if (!targets().length) return;
   sortFolders.flash(slot);
-  queue(() => sortPaths(paths, slot));
+  queue(() => sortPaths(targets(), slot));
 }
 
 async function sortPaths(paths: string[], slot: number) {
@@ -917,7 +919,7 @@ window.addEventListener("keydown", (e) => {
   else if (mod && keyOf(e) === "a") grid.selectAll();
   else if (mod && (e.key === "=" || e.key === "+")) setRowHeight(state.rowHeight + 40);
   else if (mod && e.key === "-") setRowHeight(state.rowHeight - 40);
-  else if (mod && e.key === "Backspace") trashPaths(targets());
+  else if (mod && e.key === "Backspace") trashTargets();
   else if (e.key === "Escape" && grid.marked.length) grid.clearMarks();
   else if (e.key === "Escape" && state.query) {
     searchInput.value = state.query = "";
