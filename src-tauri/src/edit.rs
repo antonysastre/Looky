@@ -2,14 +2,10 @@ use crate::ffmpeg::{probe, run_ffmpeg, DISK_FULL};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
-
-const PARALLEL_CLIPS: usize = 3;
 
 type Span = (f64, f64);
 
@@ -115,38 +111,30 @@ fn edit(
         .map(|spans| spans.iter().map(|(start, end)| end - start).sum())
         .collect();
     let total = lengths.iter().sum::<f64>().max(0.001);
-    let done = Mutex::new(vec![0.0; outputs.len()]);
-    let full = AtomicBool::new(false);
-    let render = |i: usize| -> Result<(), String> {
+    let mut finished = 0.0;
+    let mut full = false;
+    let mut results = Vec::new();
+    for (i, output) in outputs.iter().enumerate() {
         if job.is_cancelled() {
-            return Err(CANCELLED.into());
+            break;
         }
-        if full.load(Ordering::Relaxed) {
-            outputs[i].discard();
-            return Err(DISK_FULL.into());
-        }
-        let args = clip.cut_args(input.arg(), ext, &outputs_spans[i]);
-        let result = run_ffmpeg(job, args, outputs[i].render(), lengths[i], &|fraction| {
-            let mut done = done.lock().unwrap();
-            done[i] = fraction * lengths[i];
-            on_progress(done.iter().sum::<f64>() / total);
-        })
-        .and_then(|()| outputs[i].publish());
+        let result = if full {
+            Err(DISK_FULL.to_string())
+        } else {
+            let args = clip.cut_args(input.arg(), ext, &outputs_spans[i]);
+            let before = finished;
+            run_ffmpeg(job, args, output.render(), lengths[i], &|fraction| {
+                on_progress((before + fraction * lengths[i]) / total)
+            })
+            .and_then(|()| output.publish())
+        };
         if let Err(error) = &result {
-            outputs[i].discard();
-            if error == DISK_FULL {
-                full.store(true, Ordering::Relaxed);
-            }
+            output.discard();
+            full |= error == DISK_FULL;
         }
-        result
-    };
-    let results = match run_parallel(outputs.len(), PARALLEL_CLIPS, render) {
-        Ok(results) => results,
-        Err(error) => {
-            discard_all(&outputs);
-            return Err(error);
-        }
-    };
+        finished += lengths[i];
+        results.push(result);
+    }
     if job.is_cancelled() {
         discard_all(&outputs);
         return Err(CANCELLED.into());
@@ -170,18 +158,6 @@ fn edit(
         outputs: kept,
         failures,
     })
-}
-
-fn run_parallel(
-    count: usize,
-    parallel: usize,
-    render: impl Fn(usize) -> Result<(), String> + Sync,
-) -> Result<Vec<Result<(), String>>, String> {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(parallel.min(count).max(1))
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(pool.install(|| (0..count).into_par_iter().map(&render).collect()))
 }
 
 fn discard_all(outputs: &[Output]) {
