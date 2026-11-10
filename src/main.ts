@@ -172,7 +172,7 @@ const viewer = new Viewer(app, $("toolbar"), {
   folderLabel,
   gridLabel: () => baseName(state.folder),
   onFolder: (item) => loadFolder(parentDir(item.path), item.path, false),
-  onSortFolders: () => sortFolders.edit(),
+  onSortFolders: () => sortFolders.toggle(),
   onEdit: startEdit,
   onHint: (text) => toast(text),
 });
@@ -183,12 +183,9 @@ extractButton.addEventListener("click", startExtract);
 const sortFoldersButton = $<HTMLButtonElement>("sort-folders-open");
 const viewerSortFoldersButton = document.querySelector<HTMLElement>('.viewer-bar [data-action="sortFolders"]')!;
 sortFoldersButton.innerHTML = icons.sortFolders;
-sortFoldersButton.addEventListener("click", () => sortFolders.edit());
-const sortFolders = new SortFolders($<HTMLDialogElement>("sort-folders"), () => {
-  syncSortFolderTips();
-  renderSelection();
-});
-syncSortFolderTips();
+sortFoldersButton.addEventListener("click", () => sortFolders.toggle());
+const sortFolders = new SortFolders($("sort-folders"), () => renderSelection(), syncSortFolderButtons);
+syncSortFolderButtons(sortFolders.isOpen);
 
 const jobs = new Jobs(
   $<HTMLButtonElement>("jobs"),
@@ -218,8 +215,11 @@ listen<{ path: string; done: number; total: number }>("scan-progress", ({ payloa
   setLoading(payload.done / Math.max(1, payload.total));
 });
 
-function syncSortFolderTips() {
-  sortFoldersButton.dataset.tip = viewerSortFoldersButton.dataset.tip = sortFolders.summary();
+function syncSortFolderButtons(open: boolean) {
+  for (const button of [sortFoldersButton, viewerSortFoldersButton]) {
+    button.dataset.tip = open ? "Hide sort folders" : "Show sort folders";
+    button.setAttribute("aria-pressed", String(open));
+  }
 }
 
 function countLabel(items: MediaItem[]) {
@@ -439,7 +439,9 @@ async function trash(paths: string[]) {
 
 function sortInto(slot: number) {
   const paths = targets();
-  if (paths.length) queue(() => sortPaths(paths, slot));
+  if (!paths.length) return;
+  sortFolders.flash(slot);
+  queue(() => sortPaths(paths, slot));
 }
 
 async function sortPaths(paths: string[], slot: number) {
@@ -848,7 +850,6 @@ searchInput.addEventListener("input", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (sortFolders.isOpen) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === "[") {
     e.preventDefault();

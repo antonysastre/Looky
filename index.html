@@ -58,6 +58,14 @@
 
       <div class="loading-line" id="loading-line" hidden><span></span></div>
       <main class="scroller" id="scroller" tabindex="-1"></main>
+      <aside class="drawer" id="sort-folders" aria-labelledby="sort-folders-title">
+        <header class="drawer-header">
+          <h2 id="sort-folders-title">Sort folders</h2>
+          <button class="icon-button" data-action="close" aria-label="Hide sort folders" data-tip="Hide sort folders"></button>
+        </header>
+        <ol class="slots"></ol>
+        <p class="drawer-note">Press a number to move the selection into that folder inside the open folder. Missing folders are created.</p>
+      </aside>
 
       <section class="empty" id="empty">
         <div class="empty-inner">
@@ -101,22 +109,6 @@
         <button class="primary" id="stitch-run" data-key="⌘J"></button>
       </div>
 
-      <dialog class="sheet" id="sort-folders" aria-labelledby="sort-folders-title">
-        <form method="dialog">
-          <h2 id="sort-folders-title">Sort folders</h2>
-          <p>Press 1–4 on a photo or video to move it into that folder inside the open folder. Missing folders are created.</p>
-          <ol class="slots">
-            <li><label><kbd>1</kbd><span class="visually-hidden">Folder for key 1</span><input placeholder="Keep" autocomplete="off" spellcheck="false" /></label></li>
-            <li><label><kbd>2</kbd><span class="visually-hidden">Folder for key 2</span><input placeholder="Maybe" autocomplete="off" spellcheck="false" /></label></li>
-            <li><label><kbd>3</kbd><span class="visually-hidden">Folder for key 3</span><input placeholder="Edit" autocomplete="off" spellcheck="false" /></label></li>
-            <li><label><kbd>4</kbd><span class="visually-hidden">Folder for key 4</span><input placeholder="Reject" autocomplete="off" spellcheck="false" /></label></li>
-          </ol>
-          <div class="sheet-actions">
-            <button class="secondary" type="button" data-action="cancel">Cancel</button>
-            <button class="primary" value="save">Save</button>
-          </div>
-        </form>
-      </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite">
         <span class="toast-text" id="toast-text"></span>
         <span class="toast-bar" id="toast-bar" hidden><span></span></span>

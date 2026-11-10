@@ -1,49 +1,88 @@
-const STORAGE_KEY = "looky.sortFolders";
+import { icons } from "./icons";
 
-export const SLOTS = 4;
+const STORAGE_KEY = "looky.sortFolders";
+const OPEN_KEY = "looky.sortFoldersOpen";
+const PLACEHOLDERS = ["Keep", "Maybe", "Edit", "Reject", "Share", "Archive", "Print", "Family", "Later"];
+
+export const SLOTS = PLACEHOLDERS.length;
 
 export class SortFolders {
-  private names: string[];
+  private names = load();
+  private rows: HTMLLIElement[];
   private inputs: HTMLInputElement[];
-  private previousFocus: Element | null = null;
+  private returnFocus: HTMLElement | null = null;
 
   constructor(
-    private dialog: HTMLDialogElement,
+    private drawer: HTMLElement,
     private onChange: () => void,
+    private onToggle: (open: boolean) => void,
   ) {
-    this.names = load();
-    this.inputs = [...dialog.querySelectorAll<HTMLInputElement>("input")];
-    dialog.querySelector('[data-action="cancel"]')!.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => {
-      if (dialog.returnValue === "save") this.save(this.inputs.map((i) => i.value));
-      (this.previousFocus as HTMLElement | null)?.focus?.({ preventScroll: true });
+    const list = drawer.querySelector("ol")!;
+    list.innerHTML = PLACEHOLDERS.map(
+      (placeholder, i) =>
+        `<li><label><kbd>${i + 1}</kbd><span class="visually-hidden">Folder for key ${i + 1}</span><input placeholder="${placeholder}" autocomplete="off" spellcheck="false" /></label></li>`,
+    ).join("");
+    this.rows = [...list.querySelectorAll("li")];
+    this.inputs = this.rows.map((row) => row.querySelector("input")!);
+    this.inputs.forEach((input, i) => {
+      input.value = this.names[i];
+      input.addEventListener("blur", () => this.save());
+      input.addEventListener("keydown", (e) => this.onKey(e, i));
     });
+    drawer.addEventListener("focusin", (e) => {
+      const from = e.relatedTarget as HTMLElement | null;
+      if (!from || !drawer.contains(from)) this.returnFocus = from;
+    });
+    const close = drawer.querySelector<HTMLElement>('[data-action="close"]')!;
+    close.innerHTML = icons.close;
+    close.addEventListener("click", () => this.toggle(false));
+    drawer.hidden = localStorage.getItem(OPEN_KEY) === "0";
   }
 
   get isOpen() {
-    return this.dialog.open;
+    return !this.drawer.hidden;
   }
 
   name(slot: number) {
     return this.names[slot - 1] ?? "";
   }
 
-  summary() {
-    const set = this.names.map((name, i) => (name ? `${i + 1} ${name}` : "")).filter(Boolean);
-    return set.length ? `Sort folders: ${set.join(" · ")}` : "Sort folders";
+  toggle(open = !this.isOpen) {
+    if (!open && this.drawer.contains(document.activeElement)) this.leave();
+    this.drawer.hidden = !open;
+    localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+    this.onToggle(open);
+    if (open && !this.names.some(Boolean)) this.inputs[0].focus();
   }
 
-  edit(slot = 1) {
-    this.previousFocus = document.activeElement;
-    this.inputs.forEach((input, i) => (input.value = this.names[i] ?? ""));
-    this.dialog.returnValue = "";
-    this.dialog.showModal();
-    this.inputs[slot - 1].focus();
-    this.inputs[slot - 1].select();
+  flash(slot: number) {
+    const row = this.rows[slot - 1];
+    row.classList.remove("hit");
+    void row.offsetWidth;
+    row.classList.add("hit");
   }
 
-  private save(values: string[]) {
-    this.names = values.map(clean);
+  private onKey(e: KeyboardEvent, i: number) {
+    e.stopPropagation();
+    if (e.key === "Escape") this.inputs[i].value = this.names[i];
+    if (e.key === "Escape" || e.key === "Enter") {
+      e.preventDefault();
+      this.leave();
+    }
+  }
+
+  private leave() {
+    const target = this.returnFocus;
+    this.returnFocus = null;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+    else (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  private save() {
+    const names = this.inputs.map((input) => clean(input.value));
+    this.inputs.forEach((input, i) => (input.value = names[i]));
+    if (names.every((name, i) => name === this.names[i])) return;
+    this.names = names;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.names));
     this.onChange();
   }

@@ -30,7 +30,7 @@ Pass a folder or file to open it directly: `looky ~/Pictures/Trip`.
 | Grid   | ⌘+ / ⌘− / pinch         | Thumbnail size                  |
 | Grid   | ⌘F                      | Filter by name                  |
 | Grid   | ⌘⌫                      | Move selection to Trash         |
-| Grid   | 1–4                     | Move selection to sort folder   |
+| Grid   | 1–9                     | Move selection to sort folder   |
 | Grid   | ⌘J                      | Stitch selected videos          |
 | Grid   | Esc                     | Clear selection                 |
 | Viewer | ← → / Space / swipe     | Previous / next                 |
@@ -46,14 +46,14 @@ Pass a folder or file to open it directly: `looky ~/Pictures/Trip`.
 | Viewer | S                       | Slideshow                       |
 | Viewer | F                       | Full screen                     |
 | Viewer | ⌘⌫ / Delete             | Move to Trash                   |
-| Viewer | 1–4                     | Move to sort folder             |
+| Viewer | 1–9                     | Move to sort folder             |
 | Viewer | Esc                     | Back to grid                    |
 
 ## Culling
 
-Click the sort folders button in the toolbar and name up to four folders. Pressing 1–4 on a selected photo or video moves it into that folder inside the open folder, creating the folder if needed, and selects the next item. A name clash gets a numbered suffix. ⌘Z undoes sort moves and moves to the Trash, newest first, putting each file back where it was and removing any sort folder the move created if it is now empty. When slot 1 is set, it replaces the viewer's actual-pixels shortcut.
+Click the sort folders button in the toolbar to open a drawer on the right and name up to nine folders. The drawer stays open beside the grid and the viewer while you cull, a name is saved as soon as you leave its field, and a key flashes when you use it. Pressing 1–9 on a selected photo or video moves it into that folder inside the open folder, creating the folder if needed, and selects the next item. A name clash gets a numbered suffix. ⌘Z undoes sort moves and moves to the Trash, newest first, putting each file back where it was and removing any sort folder the move created if it is now empty. When slot 1 is set, it replaces the viewer's actual-pixels shortcut.
 
-Select several items with ⇧-click or ⇧ + arrows for a range, ⌘-click to add or remove one, or ⌘A for everything shown. A bar at the bottom shows what is selected, and 1–4, ⌘⌫ and the bar's buttons act on the whole selection at once. One ⌘Z puts the whole batch back and selects it again. A plain click or arrow key goes back to a single item. While a batch runs, its tiles dim and a progress bar counts the files, so long moves on a slow card never look frozen.
+Select several items with ⇧-click or ⇧ + arrows for a range, ⌘-click to add or remove one, or ⌘A for everything shown. A bar at the bottom shows what is selected, and 1–9, ⌘⌫ and the bar's buttons act on the whole selection at once. One ⌘Z puts the whole batch back and selects it again. A plain click or arrow key goes back to a single item. While a batch runs, its tiles dim and a progress bar counts the files, so long moves on a slow card never look frozen.
 
 ## RAW photos
 
