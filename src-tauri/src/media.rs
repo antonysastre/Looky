@@ -25,6 +25,15 @@ fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Response<Vec<u8>>>
             .body(Vec::new())
             .unwrap());
     }
+    if range.is_none() && mime.starts_with("image/") {
+        let mut body = Vec::with_capacity(len as usize);
+        file.read_to_end(&mut body)?;
+        return Ok(builder(StatusCode::OK)
+            .header("Content-Type", mime)
+            .header("Content-Length", body.len().to_string())
+            .body(body)
+            .unwrap());
+    }
     let (start, end) = range
         .and_then(|r| parse_range(r, len))
         .unwrap_or((0, len - 1));
@@ -73,6 +82,17 @@ fn mime_of(path: &Path) -> &'static str {
         "mov" => "video/quicktime",
         "webm" => "video/webm",
         "ogv" => "video/ogg",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
 }

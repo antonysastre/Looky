@@ -57,7 +57,7 @@ Select several items with ⇧-click or ⇧ + arrows for a range, ⌘-click to ad
 
 ## RAW photos
 
-NEF and DNG files open like any other photo. When the current view contains RAW photos, an Extract JPEGs button appears next to the folder name and saves a JPEG of each into a `JPEG` folder beside it, as a background job you can follow or cancel in Jobs. It copies the camera's full-size preview without re-compressing, adds the RAW's EXIF (camera, lens, capture date, orientation) and keeps the file date. Files already extracted are skipped, so it is safe to run again.
+NEF and DNG files open like any other photo. When the current view contains RAW photos, an Extract JPEGs button appears next to the folder name and saves a JPEG of each into a `JPEG` folder beside it, as a background job you can follow or cancel in Jobs. It copies the camera's full-size preview without re-compressing, adds the RAW's EXIF (camera, lens, capture date, orientation) and keeps the file date. When a RAW only carries a small preview, macOS renders it with `sips` instead; if that fails too, the file is counted as failed rather than saved at preview size. Files already extracted are skipped, so it is safe to run again. It works on memory cards formatted as exFAT or FAT32 too.
 
 ## Editing
 

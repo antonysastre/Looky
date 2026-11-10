@@ -1,5 +1,9 @@
+use std::fs::File;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+
+const COPY_CHUNK: usize = 16 * 1024 * 1024;
 
 struct State {
     busy: bool,
@@ -14,6 +18,12 @@ static FREE: Condvar = Condvar::new();
 
 pub struct Turn;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Priority {
+    Background,
+    Urgent,
+}
+
 impl Drop for Turn {
     fn drop(&mut self) {
         state().busy = false;
@@ -23,6 +33,10 @@ impl Drop for Turn {
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn take(priority: Priority) -> Turn {
+    take_turn(priority == Priority::Urgent)
 }
 
 fn take_turn(urgent: bool) -> Turn {
@@ -63,12 +77,44 @@ pub fn is_external(path: &Path) -> bool {
     }
 }
 
+pub fn turn(path: &Path, priority: Priority) -> Option<Turn> {
+    is_external(path).then(|| take(priority))
+}
+
+pub fn copy_in_turns(
+    from: &Path,
+    to: &Path,
+    priority: Priority,
+    on_chunk: impl Fn(u64, u64) -> bool,
+) -> std::io::Result<()> {
+    let mut source = File::open(from)?;
+    let total = source.metadata()?.len();
+    let mut target = File::create(to)?;
+    let mut buffer = vec![0u8; COPY_CHUNK];
+    let mut copied = 0;
+    let external = is_external(from);
+    loop {
+        let read = {
+            let _io = external.then(|| take(priority));
+            source.read(&mut buffer)?
+        };
+        if read == 0 {
+            return Ok(());
+        }
+        target.write_all(&buffer[..read])?;
+        copied += read as u64;
+        if !on_chunk(copied, total) {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+    }
+}
+
 pub fn exclusive(path: &Path) -> Option<Turn> {
-    is_external(path).then(|| take_turn(false))
+    turn(path, Priority::Background)
 }
 
 pub fn urgent(path: &Path) -> Option<Turn> {
-    is_external(path).then(|| take_turn(true))
+    turn(path, Priority::Urgent)
 }
 
 #[cfg(test)]

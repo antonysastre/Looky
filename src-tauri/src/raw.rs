@@ -1,9 +1,10 @@
+use crate::disk::Priority;
+use crate::jobs::Job;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const RAW_EXTS: &[&str] = &["nef", "dng"];
 
@@ -320,23 +321,32 @@ pub fn read_preview(path: &Path, preview: &Preview) -> Option<Vec<u8>> {
 }
 
 pub fn full_jpeg(path: &Path, cache: &Path, key: &str) -> Option<Vec<u8>> {
-    let raw = inspect(path)?;
-    let (jpeg, orientation) = base_jpeg(path, &raw, cache, key)?;
+    let (jpeg, orientation) = base_jpeg(path, cache, key, None)?;
     Some(with_orientation(jpeg, orientation))
 }
 
-pub fn extract_jpeg(path: &Path, cache: &Path, key: &str) -> Option<Vec<u8>> {
-    let raw = inspect(path)?;
-    let (jpeg, orientation) = base_jpeg(path, &raw, cache, key)?;
+pub fn extract_jpeg(path: &Path, cache: &Path, key: &str, job: &Job) -> Option<Vec<u8>> {
+    let (jpeg, orientation) = base_jpeg(path, cache, key, Some(job))?;
     Some(match exif_segment(path, orientation) {
         Some(segment) => insert_segment(&strip_exif(&jpeg), &segment),
         None => with_orientation(jpeg, orientation),
     })
 }
 
-fn base_jpeg(path: &Path, raw: &Raw, cache: &Path, key: &str) -> Option<(Vec<u8>, u32)> {
-    if let Some(preview) = raw.full_preview() {
-        return read_preview(path, &preview).map(|b| (b, raw.orientation));
+fn base_jpeg(path: &Path, cache: &Path, key: &str, job: Option<&Job>) -> Option<(Vec<u8>, u32)> {
+    let priority = if job.is_some() {
+        Priority::Background
+    } else {
+        Priority::Urgent
+    };
+    let (raw, full) = {
+        let _io = crate::disk::turn(path, priority);
+        let raw = inspect(path)?;
+        let full = raw.full_preview().and_then(|p| read_preview(path, &p));
+        (raw, full)
+    };
+    if let Some(bytes) = full {
+        return Some((bytes, raw.orientation));
     }
     let cached = cache.join(format!("{key}.full"));
     let rendered = match std::fs::read(&cached) {
@@ -347,7 +357,10 @@ fn base_jpeg(path: &Path, raw: &Raw, cache: &Path, key: &str) -> Option<(Vec<u8>
                 .and_then(|f| f.set_modified(std::time::SystemTime::now()));
             Some(bytes)
         }
-        Err(_) => render(path).inspect(|bytes| {
+        Err(_) => render(path, cache, priority, job).inspect(|bytes| {
+            if job.is_some() {
+                return;
+            }
             let tmp = cache.join(format!("{key}.full.tmp"));
             if std::fs::write(&tmp, bytes).is_ok() {
                 let _ = std::fs::rename(&tmp, &cached);
@@ -362,31 +375,32 @@ fn base_jpeg(path: &Path, raw: &Raw, cache: &Path, key: &str) -> Option<(Vec<u8>
                 .is_some_and(|(s, (w, h))| (s.width > s.height) != (w > h));
         return Some((bytes, if rotated { 1 } else { raw.orientation }));
     }
+    if job.is_some() {
+        return None;
+    }
+    let _io = crate::disk::turn(path, priority);
     raw.largest()
         .and_then(|p| read_preview(path, &p))
         .map(|b| (b, raw.orientation))
 }
 
-fn render(path: &Path) -> Option<Vec<u8>> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let out = std::env::temp_dir().join(format!(
-        "looky-raw-{}-{}.jpg",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let status = Command::new("/usr/bin/sips")
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "90"])
-        .arg(path)
-        .arg("--out")
-        .arg(&out)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
-    let bytes = std::fs::read(&out).ok();
-    let _ = std::fs::remove_file(&out);
-    bytes.filter(|_| status.is_some_and(|s| s.success()))
+fn render(path: &Path, cache: &Path, priority: Priority, job: Option<&Job>) -> Option<Vec<u8>> {
+    let scratch = crate::thumbs::Scratch::new(cache)?;
+    let out = scratch.path("render.jpg");
+    crate::thumbs::with_local(path, cache, priority, |source| {
+        let child = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "jpeg", "-s", "formatOptions", "90"])
+            .arg(source)
+            .arg("--out")
+            .arg(&out)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        crate::jobs::wait(job, child).ok().filter(|s| s.success())
+    })?;
+    std::fs::read(&out).ok()
 }
 
 fn exif_segment(path: &Path, orientation: u32) -> Option<Vec<u8>> {
@@ -402,10 +416,11 @@ fn exif_segment(path: &Path, orientation: u32) -> Option<Vec<u8>> {
     ];
     const SKIPPED: &[Tag] = &[Tag::MakerNote, Tag::PixelXDimension, Tag::PixelYDimension];
 
-    let file = File::open(path).ok()?;
-    let exif = exif::Reader::new()
-        .read_from_container(&mut std::io::BufReader::new(file))
-        .ok()?;
+    let exif = {
+        let _io = crate::disk::exclusive(path);
+        let file = File::open(path).ok()?;
+        crate::scan::read_exif(&mut std::io::BufReader::new(file))?
+    };
     let mut fields: Vec<Field> = exif
         .fields()
         .filter(|f| f.ifd_num == In::PRIMARY && !matches!(f.value, Value::Unknown(..)))
@@ -450,7 +465,7 @@ fn strip_exif(jpeg: &[u8]) -> Vec<u8> {
             break;
         }
         let end = pos + 2 + u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]) as usize;
-        if end > jpeg.len() {
+        if end < pos + 4 || end > jpeg.len() {
             break;
         }
         let is_exif = marker == 0xE1 && jpeg[pos + 4..end].starts_with(b"Exif\0\0");
@@ -499,6 +514,14 @@ mod tests {
         assert_eq!(&jpeg[jpeg.len() - 2..], &[0xFF, 0xD9]);
         let exif = &jpeg[12..4 + length];
         assert_eq!(u16::from_be_bytes([exif[18], exif[19]]), 6);
+    }
+
+    #[test]
+    fn strip_exif_survives_a_segment_shorter_than_its_header() {
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x00, 0xFF, 0xD9];
+        assert_eq!(strip_exif(&jpeg), jpeg);
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01, 0xFF, 0xD9];
+        assert_eq!(strip_exif(&jpeg), jpeg);
     }
 
     #[test]

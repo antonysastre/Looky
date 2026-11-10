@@ -68,10 +68,10 @@ export interface Extracted {
 export const extractJpegs = (id: number, paths: string[]) =>
   invoke<Extracted>("extract_jpegs", { id, paths });
 
-export const imageUrl = (item: MediaItem) =>
-  isRaw(item.path) ? `${convertFileSrc(item.path, "preview")}?v=${item.modified}` : convertFileSrc(item.path);
-
 export const mediaUrl = (path: string) => convertFileSrc(path, "media");
+
+export const imageUrl = (item: MediaItem) =>
+  `${isRaw(item.path) ? convertFileSrc(item.path, "preview") : mediaUrl(item.path)}?v=${item.modified}`;
 
 export const aspectOf = (item: MediaItem) =>
   item.width > 0 && item.height > 0 ? item.width / item.height : item.kind === "video" ? 16 / 9 : 1;

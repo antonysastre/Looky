@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek};
+use std::io::{BufRead, BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
@@ -13,6 +13,7 @@ const IMAGE_EXTS: &[&str] = &[
 ];
 const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov", "webm", "ogv"];
 const EXIF_EXTS: &[&str] = &["jpg", "jpeg", "tif", "tiff", "heic", "heif", "nef", "dng"];
+const TIFF_EXIF_HEAD: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,13 +77,25 @@ pub fn orientation(path: &Path) -> u32 {
         .unwrap_or(1)
 }
 
+pub fn read_exif(reader: &mut (impl BufRead + Seek)) -> Option<exif::Exif> {
+    let head = reader.fill_buf().ok()?;
+    if !(head.starts_with(b"II*\0") || head.starts_with(b"MM\0*")) {
+        return exif::Reader::new().read_from_container(reader).ok();
+    }
+    let mut data = Vec::new();
+    reader.take(TIFF_EXIF_HEAD).read_to_end(&mut data).ok()?;
+    exif::Reader::new()
+        .continue_on_error(true)
+        .read_raw(data)
+        .or_else(|e| e.distill_partial_result(|_| {}))
+        .ok()
+}
+
 pub fn orientation_in(path: &Path, reader: &mut (impl BufRead + Seek)) -> u32 {
     if !has_exif(path) {
         return 1;
     }
-    exif::Reader::new()
-        .read_from_container(reader)
-        .ok()
+    read_exif(reader)
         .and_then(|exif| {
             exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
                 .and_then(|f| f.value.get_uint(0))
@@ -165,7 +178,13 @@ pub fn scan(
         item
     };
     Ok(if crate::disk::is_external(dir) {
-        candidates.into_iter().filter_map(describe_one).collect()
+        candidates
+            .into_iter()
+            .filter_map(|candidate| {
+                let _io = crate::disk::take(crate::disk::Priority::Background);
+                describe_one(candidate)
+            })
+            .collect()
     } else {
         candidates
             .into_par_iter()
@@ -192,7 +211,7 @@ pub fn exif_fields(path: &Path) -> Vec<ExifField> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    let Ok(exif) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
+    let Some(exif) = read_exif(&mut BufReader::new(file)) else {
         return Vec::new();
     };
 

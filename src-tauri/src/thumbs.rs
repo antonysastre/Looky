@@ -1,9 +1,12 @@
+use crate::disk::Priority;
 use crate::scan::{extension, kind_of, orientation_in, Kind};
 use image::{DynamicImage, GrayImage, ImageReader, RgbImage};
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::UNIX_EPOCH;
 
@@ -13,12 +16,65 @@ const QUALITY: u8 = 82;
 const CACHE_VERSION: u32 = 2;
 const CACHE_BUDGET: u64 = 1024 * 1024 * 1024;
 const CACHE_FLOOR: u64 = 512 * 1024 * 1024;
+const SCRATCH: &str = "scratch";
 
 type Job = Box<dyn FnOnce() + Send>;
 
+#[derive(Default)]
+struct Jobs {
+    previews: VecDeque<Job>,
+    thumbs: Vec<Job>,
+}
+
+impl Jobs {
+    fn next(&mut self) -> Option<Job> {
+        self.previews.pop_front().or_else(|| self.thumbs.pop())
+    }
+}
+
 struct Queue {
-    jobs: Mutex<Vec<Job>>,
+    jobs: Mutex<Jobs>,
     ready: Condvar,
+}
+
+pub(crate) struct Scratch(PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(cache: &Path) -> Option<Self> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = cache.join(SCRATCH).join(format!(
+            "{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(Self(dir))
+    }
+
+    pub(crate) fn path(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn with_local<T>(
+    path: &Path,
+    cache: &Path,
+    priority: Priority,
+    work: impl FnOnce(&Path) -> Option<T>,
+) -> Option<T> {
+    if !crate::disk::is_external(path) {
+        return work(path);
+    }
+    let scratch = Scratch::new(cache)?;
+    let copy = scratch.path(path.file_name()?);
+    crate::disk::copy_in_turns(path, &copy, priority, |_, _| true).ok()?;
+    work(&copy)
 }
 
 pub struct Thumbs {
@@ -33,11 +89,12 @@ pub struct Thumb {
 
 impl Thumbs {
     pub fn new(dir: PathBuf) -> Self {
+        let _ = std::fs::remove_dir_all(dir.join(SCRATCH));
         let _ = std::fs::create_dir_all(&dir);
         let sweep_dir = dir.clone();
         std::thread::spawn(move || sweep(&sweep_dir));
         let queue = Arc::new(Queue {
-            jobs: Mutex::new(Vec::new()),
+            jobs: Mutex::new(Jobs::default()),
             ready: Condvar::new(),
         });
         let workers = std::thread::available_parallelism()
@@ -52,7 +109,7 @@ impl Thumbs {
                     let job = {
                         let mut jobs = queue.jobs.lock().unwrap();
                         loop {
-                            if let Some(job) = jobs.pop() {
+                            if let Some(job) = jobs.next() {
                                 break job;
                             }
                             jobs = queue.ready.wait(jobs).unwrap();
@@ -70,13 +127,14 @@ impl Thumbs {
     }
 
     pub fn enqueue(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
-        self.submit(move |dir| load_or_render(dir, &path), done);
+        let job = self.job(move |dir| load_or_render(dir, &path), done);
+        self.queue.jobs.lock().unwrap().thumbs.push(job);
+        self.queue.ready.notify_one();
     }
 
     pub fn enqueue_full(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
-        self.submit(
+        let job = self.job(
             move |dir| {
-                let _io = crate::disk::urgent(&path);
                 let bytes = crate::raw::full_jpeg(&path, dir, &cache_key(&path)?)?;
                 Some(Thumb {
                     mime: "image/jpeg",
@@ -85,20 +143,21 @@ impl Thumbs {
             },
             done,
         );
+        self.queue.jobs.lock().unwrap().previews.push_back(job);
+        self.queue.ready.notify_one();
     }
 
-    fn submit(
+    fn job(
         &self,
         work: impl FnOnce(&Path) -> Option<Thumb> + Send + 'static,
         done: impl FnOnce(Option<Thumb>) + Send + 'static,
-    ) {
+    ) -> Job {
         let dir = self.dir.clone();
-        self.queue.jobs.lock().unwrap().push(Box::new(move || {
+        Box::new(move || {
             let thumb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&dir)))
                 .unwrap_or_default();
             done(thumb)
-        }));
-        self.queue.ready.notify_one();
+        })
     }
 }
 
@@ -177,20 +236,11 @@ fn load_or_render(dir: &Path, path: &Path) -> Option<Thumb> {
         });
     }
 
-    let kind = kind_of(path)?;
-    let rendered = match kind {
-        Kind::Image if crate::raw::is_raw(path) => render_raw(path),
-        Kind::Image => render_image(path),
-        Kind::Video => None,
-    };
-    let bytes = rendered.or_else(|| {
-        let _io = crate::disk::exclusive(path);
-        match kind {
-            Kind::Video => ffmpeg_frame(path),
-            Kind::Image => None,
-        }
-        .or_else(|| system_thumbnail(path, dir, &key))
-    })?;
+    let bytes = match kind_of(path)? {
+        Kind::Image if crate::raw::is_raw(path) => render_raw(path, dir),
+        Kind::Image => render_image(path, dir),
+        Kind::Video => render_video(path, dir),
+    }?;
 
     let tmp = dir.join(format!("{key}.tmp"));
     if std::fs::write(&tmp, &bytes).is_ok() {
@@ -210,19 +260,31 @@ fn bounds(orientation: u32) -> (u32, u32) {
     }
 }
 
-fn render_image(path: &Path) -> Option<Vec<u8>> {
+fn render_image(path: &Path, dir: &Path) -> Option<Vec<u8>> {
     let bytes = {
         let _io = crate::disk::exclusive(path);
         std::fs::read(path).ok()?
     };
-    let orient = orientation_in(path, &mut Cursor::new(&bytes));
+    decode_image(path, &bytes).or_else(|| {
+        if !crate::disk::is_external(path) {
+            return system_thumbnail(path, dir);
+        }
+        let scratch = Scratch::new(dir)?;
+        let copy = scratch.path(path.file_name()?);
+        std::fs::write(&copy, &bytes).ok()?;
+        system_thumbnail(&copy, dir)
+    })
+}
+
+fn decode_image(path: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
+    let orient = orientation_in(path, &mut Cursor::new(bytes));
     let (bw, bh) = bounds(orient);
 
     let ext = extension(path);
     let decoded = if ext == "jpg" || ext == "jpeg" {
-        decode_jpeg_scaled(Cursor::new(&bytes), bw, bh).or_else(|| decode_generic(&bytes))
+        decode_jpeg_scaled(Cursor::new(bytes), bw, bh).or_else(|| decode_generic(bytes))
     } else {
-        decode_generic(&bytes)
+        decode_generic(bytes)
     }?;
 
     let thumb = if decoded.width() > bw || decoded.height() > bh {
@@ -233,7 +295,20 @@ fn render_image(path: &Path) -> Option<Vec<u8>> {
     encode(apply_orientation(thumb, orient))
 }
 
-fn render_raw(path: &Path) -> Option<Vec<u8>> {
+fn render_raw(path: &Path, dir: &Path) -> Option<Vec<u8>> {
+    raw_preview_thumb(path).or_else(|| {
+        with_local(path, dir, Priority::Background, |local| {
+            system_thumbnail(local, dir)
+        })
+    })
+}
+
+fn render_video(path: &Path, dir: &Path) -> Option<Vec<u8>> {
+    let _io = crate::disk::exclusive(path);
+    ffmpeg_frame(path).or_else(|| system_thumbnail(path, dir))
+}
+
+fn raw_preview_thumb(path: &Path) -> Option<Vec<u8>> {
     let (orientation, bytes) = {
         let _io = crate::disk::exclusive(path);
         let raw = crate::raw::inspect(path)?;
@@ -350,7 +425,7 @@ fn ffmpeg_frame(path: &Path) -> Option<Vec<u8>> {
     let scale = format!("scale=-2:'min({BOX_H},ih)'");
     ["1", "0"].iter().find_map(|seek| {
         let out = Command::new(ffmpeg)
-            .args(["-v", "error", "-ss", seek, "-i"])
+            .args(["-v", "error", "-noaccurate_seek", "-ss", seek, "-i"])
             .arg(path)
             .args([
                 "-frames:v",
@@ -370,8 +445,9 @@ fn ffmpeg_frame(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
-fn system_thumbnail(path: &Path, dir: &Path, key: &str) -> Option<Vec<u8>> {
-    let work = dir.join(format!("{key}.ql"));
+fn system_thumbnail(path: &Path, dir: &Path) -> Option<Vec<u8>> {
+    let scratch = Scratch::new(dir)?;
+    let work = scratch.path("ql");
     std::fs::create_dir_all(&work).ok()?;
     let status = Command::new("/usr/bin/qlmanage")
         .args(["-t", "-s", &BOX_W.to_string(), "-o"])
@@ -380,7 +456,7 @@ fn system_thumbnail(path: &Path, dir: &Path, key: &str) -> Option<Vec<u8>> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    let result = status.ok().filter(|s| s.success()).and_then(|_| {
+    status.ok().filter(|s| s.success()).and_then(|_| {
         let png = std::fs::read_dir(&work)
             .ok()?
             .filter_map(Result::ok)
@@ -392,12 +468,10 @@ fn system_thumbnail(path: &Path, dir: &Path, key: &str) -> Option<Vec<u8>> {
             img
         };
         encode(img)
-    });
-    let _ = std::fs::remove_dir_all(&work);
-    result
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn system_thumbnail(_path: &Path, _dir: &Path, _key: &str) -> Option<Vec<u8>> {
+fn system_thumbnail(_path: &Path, _dir: &Path) -> Option<Vec<u8>> {
     None
 }

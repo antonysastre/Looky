@@ -1,8 +1,9 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::{Child, ExitStatus};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 pub const CANCELLED: &str = "Cancelled";
@@ -82,6 +83,19 @@ impl Job<'_> {
             }
             _ => false,
         }
+    }
+}
+
+pub(crate) fn wait(job: Option<&Job>, child: Child) -> std::io::Result<ExitStatus> {
+    let child = Arc::new(Mutex::new(child));
+    if job.is_some_and(|job| !job.attach(child.clone())) {
+        let _ = child.lock().unwrap().kill();
+    }
+    loop {
+        if let Some(status) = child.lock().unwrap().try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 

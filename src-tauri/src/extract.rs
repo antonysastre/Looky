@@ -66,7 +66,10 @@ fn extract(
                 let outcome = if job.is_cancelled() {
                     Outcome::Failed
                 } else {
-                    extract_one(job, path, cache)
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        extract_one(job, path, cache)
+                    }))
+                    .unwrap_or(Outcome::Failed)
                 };
                 let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
                 on_progress((finished as f64 / paths.len() as f64).min(0.99));
@@ -98,17 +101,17 @@ fn extract_one(job: &Job, path: &Path, cache: &Path) -> Outcome {
     else {
         return Outcome::Failed;
     };
-    let _io = crate::disk::exclusive(path);
     let folder = parent.join(FOLDER);
     let target = folder.join(format!("{}.jpg", stem.to_string_lossy()));
     if target.exists() {
         return Outcome::Skipped;
     }
-    let Some(bytes) =
-        crate::thumbs::cache_key(path).and_then(|key| crate::raw::extract_jpeg(path, cache, &key))
+    let Some(bytes) = crate::thumbs::cache_key(path)
+        .and_then(|key| crate::raw::extract_jpeg(path, cache, &key, job))
     else {
         return Outcome::Failed;
     };
+    let _io = crate::disk::exclusive(path);
     if std::fs::create_dir_all(&folder).is_err() {
         return Outcome::Failed;
     }
@@ -127,11 +130,23 @@ fn extract_one(job: &Job, path: &Path, cache: &Path) -> Outcome {
                 .set_modified(time),
             Err(_) => Ok(()),
         })
-        .and_then(|_| std::fs::hard_link(&staging, &target));
+        .and_then(|_| publish(&staging, &target));
     let _ = std::fs::remove_file(&staging);
     match written {
         Ok(()) => Outcome::Written,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Outcome::Skipped,
         Err(_) => Outcome::Failed,
+    }
+}
+
+fn publish(staging: &Path, target: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(staging, target) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            if target.exists() {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            std::fs::rename(staging, target)
+        }
+        linked => linked,
     }
 }
