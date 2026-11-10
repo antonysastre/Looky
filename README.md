@@ -61,7 +61,7 @@ NEF and DNG files open like any other photo. When the current view contains RAW 
 
 ## Editing
 
-Every video in the viewer opens in edit mode. The footer holds the only playback controls: play, skip 5 seconds back or forward, mute, playback speed (0.25× to 2×), and a timeline that doubles as the scrubber. Videos start muted each time Looky launches; unmuting lasts for the rest of that session. Press I to mark an in point and O to mark an out point; repeat for as many sections as you like. Overlapping sections merge, clicking or dragging the timeline seeks, and ⌥-clicking a section removes it. Marks are kept per video until you clear them.
+Every video in the viewer opens in edit mode. The footer holds the only playback controls: play, skip 5 seconds back or forward, mute, playback speed (0.25× to 2×), and a timeline that doubles as the scrubber. Videos start muted each time Looky launches; unmuting lasts for the rest of that session. Press I to mark an in point and O to mark an out point; repeat for as many sections as you like. Overlapping sections merge while sections that only touch stay apart, clicking or dragging the timeline seeks, and ⌥-clicking a section removes it. Marks are kept per video until you clear them.
 
 The footer offers three exports, each a background job saved next to the original, which is never touched:
 

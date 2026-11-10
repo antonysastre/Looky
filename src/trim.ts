@@ -310,7 +310,7 @@ function normalize(sections: Section[]) {
   const merged: Section[] = [];
   for (const s of sorted) {
     const last = merged[merged.length - 1];
-    if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+    if (last && s.start < last.end) last.end = Math.max(last.end, s.end);
     else merged.push({ ...s });
   }
   return merged;

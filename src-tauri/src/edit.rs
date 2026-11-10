@@ -206,7 +206,7 @@ fn join(mut spans: Vec<Span>) -> Vec<Span> {
     let mut joined: Vec<Span> = Vec::new();
     for (start, end) in spans {
         match joined.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            Some(last) if start < last.1 => last.1 = last.1.max(end),
             _ => joined.push((start, end)),
         }
     }
@@ -263,6 +263,12 @@ mod tests {
             10.0,
         );
         assert_eq!(merged, vec![(1.0, 5.0), (7.0, 8.0), (9.5, 10.0)]);
+    }
+
+    #[test]
+    fn touching_sections_stay_apart() {
+        let merged = merge(&sections(&[(5.0, 8.0), (2.0, 5.0)]), 10.0);
+        assert_eq!(merged, vec![(2.0, 5.0), (5.0, 8.0)]);
     }
 
     #[test]
