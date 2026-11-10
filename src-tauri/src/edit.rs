@@ -1,17 +1,15 @@
-use crate::disk::Priority;
-use crate::ffmpeg::{probe, run_ffmpeg};
+use crate::ffmpeg::{probe, run_ffmpeg, DISK_FULL};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
-use crate::thumbs::{Scratch, Thumbs};
+use crate::stream::{Input, Output};
+use crate::thumbs::Thumbs;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
-const MIN_SPAN: f64 = 0.04;
-const MIN_FRAMES: f64 = 2.0;
 const PARALLEL_CLIPS: usize = 3;
-const COPY_SHARE: f64 = 0.2;
 
 type Span = (f64, f64);
 
@@ -30,11 +28,9 @@ pub enum Mode {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Edited {
     outputs: Vec<String>,
-    failed: usize,
-    error: Option<String>,
+    failures: Vec<String>,
 }
 
 #[tauri::command]
@@ -61,7 +57,7 @@ fn edit(
     mode: Mode,
     on_progress: &(dyn Fn(f64) + Sync),
 ) -> Result<Edited, String> {
-    let mut clip = {
+    let clip = {
         let _io = crate::disk::exclusive(path);
         probe(path)?
     };
@@ -71,14 +67,15 @@ fn edit(
     if clip.duration <= 0.0 {
         return Err("Couldn’t read the video’s length".into());
     }
-    let min_span = MIN_SPAN.max(MIN_FRAMES / clip.fps());
-    let selected = merge(sections, clip.duration, min_span);
-    if selected.is_empty() {
+    let frame = 1.0 / clip.fps();
+    let marked = merge(sections, clip.duration);
+    if marked.is_empty() {
         return Err("None of the marked sections fall inside the video".into());
     }
     let spans = match mode {
-        Mode::Keep | Mode::Clips => selected,
-        Mode::Remove => complement(&selected, clip.duration, min_span),
+        Mode::Keep => join(widen(&marked, frame, clip.duration)),
+        Mode::Clips => widen(&marked, frame, clip.duration),
+        Mode::Remove => complement(&marked, clip.duration, frame),
     };
     if spans.is_empty() {
         return Err("Everything is selected, so nothing would be left".into());
@@ -88,84 +85,82 @@ fn edit(
         Mode::Clips => spans.iter().map(|span| vec![*span]).collect(),
         _ => vec![spans],
     };
-    let ext = clip.output_ext().to_string();
+    let ext = clip.output_ext();
     let folder = path.parent().ok_or("Missing folder")?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let mut outputs: Vec<PathBuf> = Vec::new();
+    let mut outputs: Vec<Output> = Vec::new();
     for i in 0..outputs_spans.len() {
         let name = match mode {
             Mode::Keep => format!("{stem} edit"),
             Mode::Remove => format!("{stem} cut"),
             Mode::Clips => format!("{stem} clip {}", i + 1),
         };
-        match crate::files::reserve_path(folder, &name, &ext) {
-            Ok(output) => {
-                job.claim(output.clone());
+        match crate::files::reserve_path(folder, &name, ext) {
+            Ok(target) => {
+                let output = Output::new(target, cache);
+                job.claim(output.target().to_path_buf());
+                job.claim(output.render().to_path_buf());
                 outputs.push(output);
             }
             Err(e) => {
-                remove_all(&outputs);
+                discard_all(&outputs);
                 return Err(e.to_string());
             }
         }
     }
 
-    let external = crate::disk::is_external(path);
-    let local = if external {
-        local_copy(job, path, cache, on_progress)
-    } else {
-        None
-    };
-    if job.is_cancelled() {
-        remove_all(&outputs);
-        return Err(CANCELLED.into());
-    }
-    let (start, share) = match &local {
-        Some((_, copy)) => {
-            clip.path = copy.clone();
-            (COPY_SHARE, 1.0 - COPY_SHARE)
-        }
-        None => (0.0, 1.0),
-    };
-
+    let input = Input::new(path);
     let lengths: Vec<f64> = outputs_spans
         .iter()
         .map(|spans| spans.iter().map(|(start, end)| end - start).sum())
         .collect();
     let total = lengths.iter().sum::<f64>().max(0.001);
     let done = Mutex::new(vec![0.0; outputs.len()]);
+    let full = AtomicBool::new(false);
     let render = |i: usize| -> Result<(), String> {
-        let args = clip.cut_args(&ext, &outputs_spans[i]);
-        run_ffmpeg(job, args, &outputs[i], lengths[i], &|fraction| {
+        if job.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        if full.load(Ordering::Relaxed) {
+            outputs[i].discard();
+            return Err(DISK_FULL.into());
+        }
+        let args = clip.cut_args(input.arg(), ext, &outputs_spans[i]);
+        let result = run_ffmpeg(job, args, outputs[i].render(), lengths[i], &|fraction| {
             let mut done = done.lock().unwrap();
             done[i] = fraction * lengths[i];
-            on_progress(start + share * done.iter().sum::<f64>() / total);
+            on_progress(done.iter().sum::<f64>() / total);
         })
+        .and_then(|()| outputs[i].publish());
+        if let Err(error) = &result {
+            outputs[i].discard();
+            if error == DISK_FULL {
+                full.store(true, Ordering::Relaxed);
+            }
+        }
+        result
     };
-    let parallel = if external && local.is_none() {
-        1
-    } else {
-        PARALLEL_CLIPS
+    let results = match run_parallel(outputs.len(), PARALLEL_CLIPS, render) {
+        Ok(results) => results,
+        Err(error) => {
+            discard_all(&outputs);
+            return Err(error);
+        }
     };
-    let results = run_parallel(outputs.len(), parallel, render)?;
-    drop(local);
     if job.is_cancelled() {
-        remove_all(&outputs);
+        discard_all(&outputs);
         return Err(CANCELLED.into());
     }
     let mut kept = Vec::new();
-    let mut errors = Vec::new();
+    let mut failures = Vec::new();
     for (output, result) in outputs.iter().zip(results) {
         match result {
-            Ok(()) => kept.push(output.to_string_lossy().into_owned()),
-            Err(error) => {
-                let _ = std::fs::remove_file(output);
-                errors.push(error);
-            }
+            Ok(()) => kept.push(output.target().to_string_lossy().into_owned()),
+            Err(error) => failures.push(error),
         }
     }
     if kept.is_empty() {
-        return Err(errors
+        return Err(failures
             .into_iter()
             .next()
             .unwrap_or_else(|| "ffmpeg failed".into()));
@@ -173,25 +168,8 @@ fn edit(
     on_progress(1.0);
     Ok(Edited {
         outputs: kept,
-        failed: errors.len(),
-        error: errors.into_iter().next(),
+        failures,
     })
-}
-
-fn local_copy(
-    job: &Job,
-    path: &Path,
-    cache: &Path,
-    on_progress: &(dyn Fn(f64) + Sync),
-) -> Option<(Scratch, PathBuf)> {
-    let scratch = Scratch::new(cache)?;
-    let copy = scratch.path(path.file_name()?);
-    crate::disk::copy_in_turns(path, &copy, Priority::Background, |copied, total| {
-        on_progress(COPY_SHARE * copied as f64 / total.max(1) as f64);
-        !job.is_cancelled()
-    })
-    .ok()?;
-    Some((scratch, copy))
 }
 
 fn run_parallel(
@@ -206,40 +184,60 @@ fn run_parallel(
     Ok(pool.install(|| (0..count).into_par_iter().map(&render).collect()))
 }
 
-fn remove_all(paths: &[PathBuf]) {
-    for path in paths {
-        let _ = std::fs::remove_file(path);
+fn discard_all(outputs: &[Output]) {
+    for output in outputs {
+        output.discard();
     }
 }
 
-fn merge(sections: &[Section], duration: f64, min_span: f64) -> Vec<Span> {
-    let mut spans: Vec<Span> = sections
-        .iter()
-        .filter(|s| s.start.is_finite() && s.end.is_finite())
-        .map(|s| (s.start.max(0.0), s.end.min(duration)))
-        .filter(|(start, end)| end - start >= min_span)
-        .collect();
+fn merge(sections: &[Section], duration: f64) -> Vec<Span> {
+    join(
+        sections
+            .iter()
+            .filter(|s| s.start.is_finite() && s.end.is_finite())
+            .map(|s| (s.start.max(0.0), s.end.min(duration)))
+            .filter(|(start, end)| end > start)
+            .collect(),
+    )
+}
+
+fn join(mut spans: Vec<Span>) -> Vec<Span> {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut merged: Vec<Span> = Vec::new();
+    let mut joined: Vec<Span> = Vec::new();
     for (start, end) in spans {
-        match merged.last_mut() {
+        match joined.last_mut() {
             Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => merged.push((start, end)),
+            _ => joined.push((start, end)),
         }
     }
-    merged
+    joined
 }
 
-fn complement(spans: &[Span], duration: f64, min_span: f64) -> Vec<Span> {
+fn widen(spans: &[Span], frame: f64, duration: f64) -> Vec<Span> {
+    spans
+        .iter()
+        .map(|&(start, end)| {
+            if end - start >= frame {
+                (start, end)
+            } else if start + frame <= duration {
+                (start, start + frame)
+            } else {
+                ((duration - frame).max(0.0), duration)
+            }
+        })
+        .collect()
+}
+
+fn complement(spans: &[Span], duration: f64, frame: f64) -> Vec<Span> {
     let mut gaps = Vec::new();
     let mut cursor = 0.0;
     for &(start, end) in spans {
-        if start - cursor >= min_span {
+        if start - cursor >= frame {
             gaps.push((cursor, start));
         }
         cursor = end;
     }
-    if duration - cursor >= min_span {
+    if duration - cursor >= frame {
         gaps.push((cursor, duration));
     }
     gaps
@@ -248,6 +246,8 @@ fn complement(spans: &[Span], duration: f64, min_span: f64) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FRAME_24: f64 = 1.0 / 24.0;
 
     fn sections(spans: &[Span]) -> Vec<Section> {
         spans
@@ -261,32 +261,35 @@ mod tests {
         let merged = merge(
             &sections(&[(7.0, 8.0), (1.0, 3.0), (2.0, 5.0), (9.5, 12.0)]),
             10.0,
-            MIN_SPAN,
         );
         assert_eq!(merged, vec![(1.0, 5.0), (7.0, 8.0), (9.5, 10.0)]);
     }
 
     #[test]
-    fn drops_reversed_tiny_and_invalid_sections() {
-        let merged = merge(
-            &sections(&[(5.0, 2.0), (3.0, 3.01), (f64::NAN, 4.0)]),
-            10.0,
-            MIN_SPAN,
-        );
-        assert!(merged.is_empty());
+    fn keeps_short_marks_and_drops_invalid_ones() {
+        let merged = merge(&sections(&[(5.0, 2.0), (3.0, 3.01), (f64::NAN, 4.0)]), 10.0);
+        assert_eq!(merged, vec![(3.0, 3.01)]);
     }
 
     #[test]
-    fn complement_keeps_the_gaps() {
+    fn remove_takes_out_a_mark_shorter_than_two_frames() {
         assert_eq!(
-            complement(&[(1.0, 5.0), (7.0, 8.0)], 10.0, MIN_SPAN),
-            vec![(0.0, 1.0), (5.0, 7.0), (8.0, 10.0)]
+            complement(&[(2.0, 2.06), (5.0, 6.0)], 10.0, FRAME_24),
+            vec![(0.0, 2.0), (2.06, 5.0), (6.0, 10.0)]
         );
-        assert!(complement(&[(0.0, 10.0)], 10.0, MIN_SPAN).is_empty());
     }
 
     #[test]
-    fn complement_drops_a_tail_shorter_than_two_frames() {
-        assert!(complement(&[(0.0, 5.95)], 6.0, MIN_SPAN.max(MIN_FRAMES / 10.0)).is_empty());
+    fn remove_drops_a_kept_tail_shorter_than_a_frame() {
+        assert!(complement(&[(0.0, 5.98)], 6.0, FRAME_24).is_empty());
+        assert_eq!(complement(&[(0.0, 5.9)], 6.0, FRAME_24), vec![(5.9, 6.0)]);
+    }
+
+    #[test]
+    fn short_kept_sections_grow_to_one_frame_inside_the_video() {
+        let widened = widen(&[(2.0, 2.01), (9.995, 10.0), (4.0, 5.0)], FRAME_24, 10.0);
+        assert_eq!(widened[0], (2.0, 2.0 + FRAME_24));
+        assert_eq!(widened[1], (10.0 - FRAME_24, 10.0));
+        assert_eq!(widened[2], (4.0, 5.0));
     }
 }

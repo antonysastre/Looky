@@ -20,6 +20,7 @@ import {
   stitchVideos,
   takeOpenPath,
   videoFormat,
+  type Edited,
   type EditMode,
   type Kind,
   type MediaItem,
@@ -569,7 +570,7 @@ function startStitch() {
   const job = jobs.add(`${stemOf(key.name)} stitched`, `${items.length} videos · ${baseName(parentDir(key.path))}`);
   grid.clearMarks();
   toast(`Stitching ${items.length} videos…`);
-  track(job, stitchVideos(job.id, items.map((i) => i.path)).then((output) => [output]), "stitch");
+  track(job, stitchVideos(job.id, items.map((i) => i.path)).then((output) => ({ outputs: [output], failures: [] })), "stitch");
 }
 
 const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: string }> = {
@@ -588,21 +589,14 @@ function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
   const count = `${sections.length} section${sections.length === 1 ? "" : "s"}`;
   const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(parentDir(item.path))}`);
   toast(`${label.doing} ${count}…`);
-  let note = "";
-  const work = editVideo(job.id, item.path, sections, mode)
-    .then((result) => {
-      if (result.failed) note = ` · ${result.failed} failed: ${result.error}`;
-      return result.outputs;
-    })
-    .finally(() => activeJobs.delete(signature));
-  track(job, work, "export", () => note);
+  track(job, editVideo(job.id, item.path, sections, mode).finally(() => activeJobs.delete(signature)), "export");
 }
 
-function track(job: Job, work: Promise<string[]>, verb: string, note = () => "") {
+function track(job: Job, work: Promise<Edited>, verb: string) {
   work.then(
-    (outputs) => {
+    ({ outputs, failures }) => {
       jobs.finish(job, outputs[0]);
-      toast(`${outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`}${note()}`);
+      report(outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`, failures, verb);
       if (outputs.some(inView)) rescan();
     },
     (error) => failJob(job, error, verb),

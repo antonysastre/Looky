@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub(crate) const DISK_FULL: &str = "The disk is full";
+const CLUSTER_GAP: f64 = 10.0;
+const MAX_INPUTS: usize = 6;
 const STANDARD_RATES: &[(f64, &str)] = &[
     (23.976, "24000/1001"),
     (24.0, "24"),
@@ -28,9 +31,10 @@ struct Probe {
     format: Option<Format>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Format {
     duration: Option<String>,
+    start_time: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -39,6 +43,7 @@ struct Stream {
     codec_type: String,
     codec_name: Option<String>,
     profile: Option<String>,
+    start_time: Option<String>,
     duration: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
@@ -66,6 +71,8 @@ struct SideData {
 #[derive(Deserialize, Clone, Default)]
 struct Tags {
     rotate: Option<String>,
+    #[serde(rename = "DURATION", alias = "DURATION-eng")]
+    duration: Option<String>,
 }
 
 pub(crate) struct Clip {
@@ -245,57 +252,112 @@ impl Clip {
         args
     }
 
-    pub(crate) fn cut_args(&self, ext: &str, spans: &[(f64, f64)]) -> Vec<String> {
+    pub(crate) fn cut_args(&self, input: &str, ext: &str, spans: &[(f64, f64)]) -> Vec<String> {
         let webm = ext == "webm";
         let fps = self.fps_expr();
+        let rate = match fps.split_once('/') {
+            Some((a, b)) => a.parse::<f64>().unwrap_or(30.0) / b.parse::<f64>().unwrap_or(1.0),
+            None => fps.parse().unwrap_or(30.0),
+        };
         let pix = self.pixel_format(webm);
         let audio = self.audio_format(webm);
 
-        let first = spans.first().map_or(0.0, |s| s.0);
-        let last = spans.last().map_or(0.0, |s| s.1);
-        let mut args: Vec<String> = vec![
-            "-ss".to_string(),
-            format!("{first:.3}"),
-            "-t".to_string(),
-            format!("{:.3}", last - first),
-            "-i".to_string(),
-            self.path.to_string_lossy().into_owned(),
-        ];
-        let labels = |prefix: &str| -> String {
-            (0..spans.len()).map(|i| format!("[{prefix}{i}]")).collect()
-        };
-        let mut prelude = format!("[0:v:0]split={}{};", spans.len(), labels("s"));
-        if audio.is_some() {
-            prelude += &format!("[0:a:0]asplit={}{};", spans.len(), labels("t"));
-        }
-        let parts: Vec<Part> = spans
-            .iter()
-            .enumerate()
-            .map(|(i, (start, end))| {
-                let (from, to) = (start - first, end - first);
-                Part {
-                    video: format!(
-                        "[s{i}]trim=start={from:.3}:end={to:.3},setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={fps},format={pix}"
-                    ),
-                    audio: format!("[t{i}]atrim=start={from:.3}:end={to:.3},asetpts=PTS-STARTPTS,"),
-                    duration: end - start,
+        let mut args: Vec<String> = Vec::new();
+        let mut graph = String::new();
+        let mut joined = String::new();
+        let mut count = 0;
+        for (k, group) in clusters(spans).iter().enumerate() {
+            let origin = group[0].0;
+            args.extend([
+                "-noaccurate_seek".to_string(),
+                "-ss".to_string(),
+                format!("{origin:.3}"),
+                "-i".to_string(),
+                input.to_string(),
+            ]);
+            let labels = |kind: &str| -> String {
+                (0..group.len())
+                    .map(|j| format!("[{kind}{k}_{j}]"))
+                    .collect()
+            };
+            graph += &format!(
+                "[{k}:v:0]fps={fps}:start_time=0,split={}{};",
+                group.len(),
+                labels("sv")
+            );
+            if audio.is_some() {
+                graph += &format!("[{k}:a:0]asplit={}{};", group.len(), labels("sa"));
+            }
+            for (j, (start, end)) in group.iter().enumerate() {
+                let first = ((start - origin) * rate - 1e-6).ceil().max(0.0);
+                let last = ((end - origin) * rate - 1e-6).ceil().max(first + 1.0);
+                let (from, to) = (first / rate, last / rate);
+                graph += &format!(
+                    "[sv{k}_{j}]trim=start_pts={first}:end_pts={last},setpts=PTS-STARTPTS[cv{count}];"
+                );
+                joined += &format!("[cv{count}]");
+                if audio.is_some() {
+                    graph += &format!(
+                        "[sa{k}_{j}]atrim=start={from:.6}:end={to:.6},asetpts=N/SR/TB,apad,atrim=duration={:.6}[ca{count}];",
+                        to - from
+                    );
+                    joined += &format!("[ca{count}]");
                 }
-            })
-            .collect();
-        args.extend(concat_filter(&prelude, &parts, &audio));
+                count += 1;
+            }
+        }
+        graph += &format!(
+            "{joined}concat=n={count}:v=1:a={}{};[jv]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format={pix}[v]",
+            u8::from(audio.is_some()),
+            if audio.is_some() { "[jv][ja]" } else { "[jv]" }
+        );
+        if let Some((rate, layout)) = &audio {
+            graph += &format!(
+                ";[ja]aresample={rate},aformat=sample_rates={rate}:channel_layouts={layout}[a]"
+            );
+        }
+        args.extend(["-filter_complex".to_string(), graph]);
+        args.extend(["-map", "[v]"].map(String::from));
+        if audio.is_some() {
+            args.extend(["-map", "[a]"].map(String::from));
+        }
         args.extend(self.encoder_args(webm));
         args
     }
 }
 
-pub(crate) fn concat_filter(prelude: &str, parts: &[Part], audio: &Audio) -> Vec<String> {
-    let mut graph = prelude.to_string();
+fn clusters(spans: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
+    let mut groups: Vec<Vec<(f64, f64)>> = Vec::new();
+    for &span in spans {
+        match groups.last_mut() {
+            Some(group) if span.0 - group[group.len() - 1].1 < CLUSTER_GAP => group.push(span),
+            _ => groups.push(vec![span]),
+        }
+    }
+    while groups.len() > MAX_INPUTS {
+        let gap = |i: usize| groups[i][0].0 - groups[i - 1][groups[i - 1].len() - 1].1;
+        let closest = (1..groups.len())
+            .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
+            .unwrap_or(1);
+        let next = groups.remove(closest);
+        groups[closest - 1].extend(next);
+    }
+    groups
+}
+
+pub(crate) fn concat_filter(parts: &[Part], audio: &Audio) -> Vec<String> {
+    let mut graph = String::new();
     for (i, part) in parts.iter().enumerate() {
         graph += &format!("{}[v{i}];", part.video);
         if let Some((rate, layout)) = audio {
+            let fit = if part.duration > 0.0 {
+                format!(",apad,atrim=duration={:.3}", part.duration)
+            } else {
+                String::new()
+            };
             graph += &format!(
-                "{}aresample={rate},aformat=sample_rates={rate}:channel_layouts={layout},apad,atrim=duration={:.3},asetpts=N/SR/TB[a{i}];",
-                part.audio, part.duration
+                "{}aresample={rate},aformat=sample_rates={rate}:channel_layouts={layout},asetpts=N/SR/TB{fit}[a{i}];",
+                part.audio
             );
         }
     }
@@ -324,6 +386,14 @@ pub(crate) fn concat_filter(prelude: &str, parts: &[Part], audio: &Audio) -> Vec
         args.extend(["-map", "[a]"].map(String::from));
     }
     args
+}
+
+fn clock(value: &str) -> Option<f64> {
+    let mut seconds = 0.0;
+    for part in value.trim().split(':') {
+        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some(seconds)
 }
 
 fn rate(value: &Option<String>) -> Option<f64> {
@@ -371,11 +441,19 @@ pub(crate) fn probe(path: &Path) -> Result<Clip, String> {
         .iter()
         .find(|s| s.codec_type == "audio")
         .cloned();
-    let seconds = |d: Option<String>| d.and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0);
-    let container = seconds(probe.format.and_then(|f| f.duration));
-    let duration = match (seconds(video.duration.clone()), container) {
-        (Some(v), Some(c)) => v.min(c),
-        (v, c) => v.or(c).unwrap_or(0.0),
+    let seconds = |d: &Option<String>| d.as_deref().and_then(|d| d.parse::<f64>().ok());
+    let format = probe.format.unwrap_or_default();
+    let container = seconds(&format.duration).filter(|d| *d > 0.0);
+    let offset = (seconds(&video.start_time).unwrap_or(0.0)
+        - seconds(&format.start_time).unwrap_or(0.0))
+    .max(0.0);
+    let picture = seconds(&video.duration)
+        .or_else(|| clock(video.tags.duration.as_deref()?))
+        .filter(|d| *d > 0.0)
+        .map(|d| offset + d);
+    let duration = match (picture, container) {
+        (Some(p), Some(c)) => p.min(c),
+        (p, c) => p.or(c).unwrap_or(0.0),
     };
     Ok(Clip {
         path: path.to_path_buf(),
@@ -468,6 +546,8 @@ pub(crate) fn run_ffmpeg(
         Err(CANCELLED.into())
     } else if status.success() {
         Ok(())
+    } else if errors.contains("No space left on device") {
+        Err(DISK_FULL.into())
     } else {
         Err(errors
             .lines()
@@ -475,5 +555,37 @@ pub(crate) fn run_ffmpeg(
             .find(|l| !l.trim().is_empty())
             .unwrap_or("ffmpeg failed")
             .to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearby_sections_share_an_input_and_far_ones_seek() {
+        assert_eq!(clusters(&[(1.0, 2.0), (117.0, 118.0)]).len(), 2);
+        assert_eq!(clusters(&[(1.0, 2.0), (5.0, 6.0), (11.0, 12.0)]).len(), 1);
+    }
+
+    #[test]
+    fn inputs_are_capped_by_joining_the_closest_groups() {
+        let mut spans: Vec<(f64, f64)> = (0..10)
+            .map(|i| (i as f64 * 100.0, i as f64 * 100.0 + 1.0))
+            .collect();
+        spans[5] = (420.0, 421.0);
+        let groups = clusters(&spans);
+        assert_eq!(groups.len(), MAX_INPUTS);
+        assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), 10);
+        assert!(groups
+            .iter()
+            .any(|g| g.contains(&(420.0, 421.0)) && g.contains(&(400.0, 401.0))));
+    }
+
+    #[test]
+    fn reads_matroska_duration_tags() {
+        assert_eq!(clock("00:00:03.000000000"), Some(3.0));
+        assert_eq!(clock("01:02:03.5"), Some(3723.5));
+        assert_eq!(clock("n/a"), None);
     }
 }

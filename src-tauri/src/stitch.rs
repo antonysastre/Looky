@@ -1,9 +1,11 @@
 use crate::ffmpeg::{concat_filter, probe, run_ffmpeg, Clip, Part};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
+use crate::stream::{Input, Output};
+use crate::thumbs::Thumbs;
 use rayon::prelude::*;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 pub async fn stitch_videos(
@@ -12,8 +14,9 @@ pub async fn stitch_videos(
     id: u32,
     paths: Vec<String>,
 ) -> Result<String, String> {
+    let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
-        stitch(job, &paths, progress)
+        stitch(job, &paths, &cache, progress)
     })
     .await
 }
@@ -21,6 +24,7 @@ pub async fn stitch_videos(
 fn stitch(
     job: &Job,
     paths: &[String],
+    cache: &Path,
     on_progress: &(dyn Fn(f64) + Sync),
 ) -> Result<String, String> {
     if paths.len() < 2 {
@@ -41,51 +45,58 @@ fn stitch(
     let ext = key.output_ext();
     let folder = key.path.parent().ok_or("Missing folder")?;
     let stem = key.path.file_stem().unwrap_or_default().to_string_lossy();
-    let output = crate::files::reserve_path(folder, &format!("{stem} stitched"), ext)
+    let target = crate::files::reserve_path(folder, &format!("{stem} stitched"), ext)
         .map_err(|e| e.to_string())?;
-    job.claim(output.clone());
+    let output = Output::new(target, cache);
+    job.claim(output.target().to_path_buf());
+    job.claim(output.render().to_path_buf());
     let total = clips.iter().map(|c| c.duration).sum::<f64>().max(0.001);
 
-    let copyable = ext == key.ext && clips.iter().all(|c| c.signature() == key.signature());
+    let same_container = ext == key.ext || (key.ext == "m4v" && ext == "mp4");
+    let copyable = same_container && clips.iter().all(|c| c.signature() == key.signature());
+    let inputs: Vec<Input> = clips.iter().map(|c| Input::new(&c.path)).collect();
     let list = std::env::temp_dir().join(format!(
         "looky-stitch-{}-{}.txt",
         std::process::id(),
-        output.file_name().unwrap_or_default().to_string_lossy()
+        output
+            .target()
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
     ));
     let args = if copyable {
         job.claim(list.clone());
-        concat_copy(&clips, &list, ext)
+        concat_copy(&inputs, &list, ext)
     } else {
-        Ok(reencode(&clips, ext))
+        Ok(reencode(&clips, &inputs, ext))
     };
-    let result = args.and_then(|args| run_ffmpeg(job, args, &output, total, on_progress));
+    let result = args
+        .and_then(|args| run_ffmpeg(job, args, output.render(), total, on_progress))
+        .and_then(|()| output.publish());
     let _ = std::fs::remove_file(&list);
     match result {
         Ok(()) => {
             on_progress(1.0);
-            Ok(output.to_string_lossy().into_owned())
+            Ok(output.target().to_string_lossy().into_owned())
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&output);
+            output.discard();
             Err(e)
         }
     }
 }
 
-fn concat_copy(clips: &[Clip], list: &Path, ext: &str) -> Result<Vec<String>, String> {
-    let body: String = clips
+fn concat_copy(inputs: &[Input], list: &Path, ext: &str) -> Result<Vec<String>, String> {
+    let body: String = inputs
         .iter()
-        .map(|c| {
-            format!(
-                "file '{}'\n",
-                c.path.to_string_lossy().replace('\'', "'\\''")
-            )
-        })
+        .map(|input| format!("file '{}'\n", input.arg().replace('\'', "'\\''")))
         .collect();
     std::fs::write(list, body).map_err(|e| e.to_string())?;
-    let mut args: Vec<String> = ["-f", "concat", "-safe", "0", "-i"]
-        .map(String::from)
-        .to_vec();
+    let mut args: Vec<String> = Vec::new();
+    if inputs.iter().any(Input::is_streamed) {
+        args.extend(["-protocol_whitelist", "file,http,tcp"].map(String::from));
+    }
+    args.extend(["-f", "concat", "-safe", "0", "-i"].map(String::from));
     args.push(list.to_string_lossy().into_owned());
     args.extend(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"].map(String::from));
     if ext != "webm" {
@@ -94,7 +105,7 @@ fn concat_copy(clips: &[Clip], list: &Path, ext: &str) -> Result<Vec<String>, St
     Ok(args)
 }
 
-fn reencode(clips: &[Clip], ext: &str) -> Vec<String> {
+fn reencode(clips: &[Clip], inputs: &[Input], ext: &str) -> Vec<String> {
     let key = &clips[0];
     let (w, h) = key.display_size();
     let (w, h) = (w & !1, h & !1);
@@ -104,9 +115,9 @@ fn reencode(clips: &[Clip], ext: &str) -> Vec<String> {
     let audio = key.audio_format(webm);
 
     let mut args: Vec<String> = Vec::new();
-    for clip in clips {
+    for input in inputs {
         args.push("-i".into());
-        args.push(clip.path.to_string_lossy().into_owned());
+        args.push(input.arg().to_string());
     }
     let mut silent = clips.len();
     let mut parts = Vec::new();
@@ -122,13 +133,13 @@ fn reencode(clips: &[Clip], ext: &str) -> Vec<String> {
         };
         parts.push(Part {
             video: format!(
-                "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps},format={pix}"
+                "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps}:start_time=0,format={pix}"
             ),
             audio: source,
             duration: clip.duration,
         });
     }
-    args.extend(concat_filter("", &parts, &audio));
+    args.extend(concat_filter(&parts, &audio));
     args.extend(key.encoder_args(webm));
     args
 }

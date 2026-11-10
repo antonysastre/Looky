@@ -8,6 +8,7 @@ mod media;
 mod raw;
 mod scan;
 mod stitch;
+mod stream;
 mod thumbs;
 mod video;
 

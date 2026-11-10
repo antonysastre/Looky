@@ -92,7 +92,7 @@ pub fn copy_in_turns(
     let mut target = File::create(to)?;
     let mut buffer = vec![0u8; COPY_CHUNK];
     let mut copied = 0;
-    let external = is_external(from);
+    let external = is_external(from) || to.parent().is_some_and(is_external);
     loop {
         let read = {
             let _io = external.then(|| take(priority));

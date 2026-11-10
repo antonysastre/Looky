@@ -45,8 +45,7 @@ export interface Section {
 
 export interface Edited {
   outputs: string[];
-  failed: number;
-  error: string | null;
+  failures: string[];
 }
 
 export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode) =>
