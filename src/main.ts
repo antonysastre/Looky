@@ -577,6 +577,7 @@ const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: stri
   keep: { title: "edit", detail: "merged", doing: "Merging" },
   remove: { title: "cut", detail: "removed", doing: "Cutting" },
   clips: { title: "clips", detail: "as clips", doing: "Saving" },
+  slowmo: { title: "slow-mo", detail: "slowed", doing: "Slowing" },
 };
 
 const activeJobs = new Set<string>();
@@ -586,7 +587,7 @@ function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
   if (activeJobs.has(signature)) return toast("That export is already running");
   activeJobs.add(signature);
   const label = EDIT_LABELS[mode];
-  const count = `${sections.length} section${sections.length === 1 ? "" : "s"}`;
+  const count = sections.length ? `${sections.length} section${sections.length === 1 ? "" : "s"}` : "whole video";
   const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(parentDir(item.path))}`);
   toast(`${label.doing} ${count}…`);
   track(job, editVideo(job.id, item.path, sections, mode).finally(() => activeJobs.delete(signature)), "export");

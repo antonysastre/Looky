@@ -140,6 +140,6 @@ fn reencode(clips: &[Clip], inputs: &[Input], ext: &str) -> Vec<String> {
         });
     }
     args.extend(concat_filter(&parts, &audio));
-    args.extend(key.encoder_args(webm));
+    args.extend(key.encoder_args(webm, key.has_audio()));
     args
 }

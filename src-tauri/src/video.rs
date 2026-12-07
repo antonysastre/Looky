@@ -11,7 +11,13 @@ struct BoxRange {
     end: u64,
 }
 
-pub fn dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
+pub struct VideoInfo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f32,
+}
+
+pub fn inspect(path: &Path, ext: &str) -> Option<VideoInfo> {
     if !ISO_BMFF_EXTS.contains(&ext) {
         return None;
     }
@@ -25,11 +31,55 @@ pub fn dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
         .into_iter()
         .filter(|b| &b.kind == b"trak")
         .find_map(|trak| {
-            let tkhd = children(&mut file, trak.body, trak.end)
-                .into_iter()
-                .find(|b| &b.kind == b"tkhd")?;
-            track_size(&mut file, tkhd.body)
+            let boxes = children(&mut file, trak.body, trak.end);
+            let tkhd = boxes.iter().find(|b| &b.kind == b"tkhd")?;
+            let (width, height) = track_size(&mut file, tkhd.body)?;
+            let fps = boxes
+                .iter()
+                .find(|b| &b.kind == b"mdia")
+                .and_then(|mdia| frame_rate(&mut file, mdia))
+                .unwrap_or(0.0);
+            Some(VideoInfo { width, height, fps })
         })
+}
+
+fn child(file: &mut File, parent: &BoxRange, kind: &[u8; 4]) -> Option<BoxRange> {
+    children(file, parent.body, parent.end)
+        .into_iter()
+        .find(|b| &b.kind == kind)
+}
+
+fn frame_rate(file: &mut File, mdia: &BoxRange) -> Option<f32> {
+    let mdhd = child(file, mdia, b"mdhd")?;
+    let minf = child(file, mdia, b"minf")?;
+    let stbl = child(file, &minf, b"stbl")?;
+    let stsz = child(file, &stbl, b"stsz")?;
+    let (timescale, duration) = media_time(file, mdhd.body)?;
+    let mut head = [0u8; 12];
+    file.seek(SeekFrom::Start(stsz.body)).ok()?;
+    file.read_exact(&mut head).ok()?;
+    let samples = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
+    (timescale > 0 && duration > 0 && samples > 1)
+        .then(|| (samples as f64 * timescale as f64 / duration as f64) as f32)
+}
+
+fn media_time(file: &mut File, body: u64) -> Option<(u32, u64)> {
+    let mut version = [0u8; 4];
+    file.seek(SeekFrom::Start(body)).ok()?;
+    file.read_exact(&mut version).ok()?;
+    if version[0] == 1 {
+        let mut rest = [0u8; 28];
+        file.read_exact(&mut rest).ok()?;
+        let timescale = u32::from_be_bytes([rest[16], rest[17], rest[18], rest[19]]);
+        let duration = u64::from_be_bytes(rest[20..28].try_into().ok()?);
+        Some((timescale, duration))
+    } else {
+        let mut rest = [0u8; 16];
+        file.read_exact(&mut rest).ok()?;
+        let timescale = u32::from_be_bytes([rest[8], rest[9], rest[10], rest[11]]);
+        let duration = u32::from_be_bytes([rest[12], rest[13], rest[14], rest[15]]) as u64;
+        Some((timescale, duration))
+    }
 }
 
 fn children(file: &mut File, start: u64, end: u64) -> Vec<BoxRange> {

@@ -10,8 +10,27 @@ export interface MediaItem {
   modified: number;
   width: number;
   height: number;
+  fps: number;
   approx?: boolean;
 }
+
+export const LOSSLESS_SLOW_FPS = 47;
+
+export function fpsLabel(item: MediaItem) {
+  return item.fps > 0 ? `${Math.round(item.fps)} fps` : "";
+}
+
+export function nameTags(item: MediaItem) {
+  const tags = new Set<string>();
+  let name = item.name;
+  for (let match = /^(clip|slowmo)_/.exec(name); match; match = /^(clip|slowmo)_/.exec(name)) {
+    tags.add(match[1]);
+    name = name.slice(match[0].length);
+  }
+  return [...tags];
+}
+
+export const TAG_RING = `<span class="tag-ring" aria-hidden="true"></span>`;
 
 export interface ExifField {
   label: string;
@@ -36,7 +55,7 @@ export const stitchVideos = (id: number, paths: string[]) =>
 
 export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 
-export type EditMode = "keep" | "remove" | "clips";
+export type EditMode = "keep" | "remove" | "clips" | "slowmo";
 
 export interface Section {
   start: number;

@@ -1,7 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  fpsLabel,
   imageUrl,
+  nameTags,
+  TAG_RING,
   keyOf,
   mediaUrl,
   formatBytes,
@@ -125,6 +128,7 @@ export class Viewer {
     this.trimmer = new Trimmer(this.root.querySelector(".editbar")!, {
       onRun: (item, sections, mode) => this.opts.onEdit(item, sections, mode),
       onHint: (text) => this.opts.onHint(text),
+      onModeChange: () => this.syncInfoKey(),
     });
     this.bind();
   }
@@ -157,6 +161,7 @@ export class Viewer {
     this.root.classList.remove("loading");
     this.bar.hidden = true;
     this.trimmer.detach();
+    this.trimmer.setEditing(false);
     this.frame.replaceChildren();
     document.body.classList.remove("viewing");
     if (this.enteredFullscreen) {
@@ -171,6 +176,10 @@ export class Viewer {
     const video = this.frame.querySelector("video");
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !["=", "+", "-", "0", "1", "Backspace", "Delete"].includes(e.key)) return;
+    if (video && this.trimmer.editing && this.handleEditKey(keyOf(e))) {
+      e.preventDefault();
+      return;
+    }
     switch (keyOf(e)) {
       case "Escape":
         if (!this.info.hidden) this.toggleInfo();
@@ -212,16 +221,15 @@ export class Viewer {
         if (!video) return;
         this.trimmer.toggleMute();
         break;
+      case "e":
+        if (!video) return;
+        this.trimmer.setEditing(!this.trimmer.editing);
+        break;
       case "Enter":
         this.close();
         break;
       case "i":
-        if (video) this.trimmer.markIn();
-        else this.toggleInfo();
-        break;
-      case "o":
-        if (!video) return;
-        this.trimmer.markOut();
+        this.toggleInfo();
         break;
       case "b":
         this.cycleBackground();
@@ -254,6 +262,32 @@ export class Viewer {
         return;
     }
     e.preventDefault();
+  }
+
+  private handleEditKey(key: string) {
+    switch (key) {
+      case "ArrowLeft":
+        this.trimmer.stepSpeed(-1);
+        return true;
+      case "ArrowRight":
+        this.trimmer.stepSpeed(1);
+        return true;
+      case "i":
+        this.trimmer.markIn();
+        return true;
+      case "o":
+        this.trimmer.markOut();
+        return true;
+      case "s":
+        this.trimmer.saveClips();
+        return true;
+    }
+    return false;
+  }
+
+  private syncInfoKey() {
+    const editingVideo = this.items[this.index]?.kind === "video" && this.trimmer.editing;
+    this.infoButton.dataset.key = editingVideo ? "" : "I";
   }
 
   private bind() {
@@ -326,7 +360,7 @@ export class Viewer {
     this.root.classList.toggle("at-start", index === 0);
     this.root.classList.toggle("at-end", index === this.items.length - 1);
     this.root.classList.toggle("showing-video", item.kind === "video");
-    this.infoButton.dataset.key = item.kind === "video" ? "" : "I";
+    this.syncInfoKey();
     this.trimmer.detach();
     this.opts.onIndexChange(index);
 
@@ -393,7 +427,22 @@ export class Viewer {
       if (this.slideTimer) this.advance();
     });
     video.addEventListener("click", () => this.trimmer.toggle());
-    this.frame.append(video);
+    const box = document.createElement("div");
+    box.className = "video-box";
+    const fitBox = (w: number, h: number) => {
+      if (w && h) box.style.setProperty("--ratio", `${w} / ${h}`);
+    };
+    fitBox(item.width, item.height);
+    video.addEventListener("loadedmetadata", () => fitBox(video.videoWidth, video.videoHeight));
+    box.append(video);
+    const fps = fpsLabel(item);
+    if (fps) {
+      const pill = document.createElement("span");
+      pill.className = "fps-pill";
+      pill.textContent = fps;
+      box.append(pill);
+    }
+    this.frame.append(box);
     this.trimmer.attach(item, video);
     this.frame.classList.add("sharp", "is-video");
     this.frame.style.width = this.frame.style.height = "";
@@ -549,9 +598,10 @@ export class Viewer {
     const html: string[] = [];
     for (let i = from; i < to; i++) {
       const current = i === this.index;
+      const tags = nameTags(this.items[i]);
       const newFolder = i > from && parentDir(this.items[i].path) !== parentDir(this.items[i - 1].path);
       html.push(
-        `<button class="strip-thumb${current ? " current" : ""}${newFolder ? " new-folder" : ""}" data-index="${i}" aria-label="${escapeHtml(this.items[i].name)}"${current ? ' aria-current="true"' : ""}><img src="${thumbUrl(this.items[i])}" alt="" draggable="false" decoding="async"></button>`,
+        `<button class="strip-thumb${current ? " current" : ""}${newFolder ? " new-folder" : ""}${tags.map((t) => ` ${t}`).join("")}" data-index="${i}" aria-label="${escapeHtml(this.items[i].name)}"${current ? ' aria-current="true"' : ""}><img src="${thumbUrl(this.items[i])}" alt="" draggable="false" decoding="async">${tags.includes("slowmo") ? TAG_RING : ""}</button>`,
       );
     }
     this.strip.innerHTML = html.join("");

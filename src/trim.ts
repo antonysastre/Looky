@@ -1,9 +1,9 @@
-import { formatTime, type EditMode, type MediaItem, type Section } from "./api";
+import { formatTime, LOSSLESS_SLOW_FPS, type EditMode, type MediaItem, type Section } from "./api";
 import { icons } from "./icons";
 
 const MIN_SECTION = 0.04;
 const SKIP_SECONDS = 5;
-const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
+const SPEEDS = [0.5, 1, 1.5, 2];
 
 interface Marks {
   sections: Section[];
@@ -13,6 +13,7 @@ interface Marks {
 interface Options {
   onRun: (item: MediaItem, sections: Section[], mode: EditMode) => void;
   onHint: (text: string) => void;
+  onModeChange: () => void;
 }
 
 export class Trimmer {
@@ -23,8 +24,10 @@ export class Trimmer {
   private lastTime = "";
   private rate = 1;
   private muted = true;
+  private editMode = false;
   private playButton: HTMLButtonElement;
   private muteButton: HTMLButtonElement;
+  private modeButton: HTMLButtonElement;
   private speed: HTMLSelectElement;
   private track: HTMLElement;
   private ranges: HTMLElement;
@@ -33,6 +36,7 @@ export class Trimmer {
   private time: HTMLElement;
   private hint: HTMLElement;
   private actions: HTMLButtonElement[];
+  private slowButton: HTMLButtonElement;
 
   constructor(
     private root: HTMLElement,
@@ -56,11 +60,13 @@ export class Trimmer {
         </label>
       </div>
       <div class="edit-row">
+        <button class="secondary edit-mode" data-edit="mode" aria-pressed="false" data-tip="Edit mode" data-key="E">Edit</button>
         <p class="edit-hint" aria-live="polite"></p>
         <button class="icon-button" data-edit="clear" aria-label="Clear sections" data-tip="Clear sections">${icons.close}</button>
         <button class="secondary" data-edit="keep" data-tip="Join the selected sections into one new video">Merge selected</button>
         <button class="secondary" data-edit="remove" data-tip="Leave the selected sections out and join the rest into one new video">Remove selected</button>
-        <button class="secondary" data-edit="clips" data-tip="Save each selected section as its own clip">Save as clips</button>
+        <button class="secondary" data-edit="clips" data-tip="Save each selected section as its own clip" data-key="S">Save as clips</button>
+        <button class="secondary" data-edit="slowmo">Slow-mo 50%</button>
       </div>`;
     this.track = root.querySelector(".edit-track")!;
     this.ranges = root.querySelector(".edit-ranges")!;
@@ -69,8 +75,10 @@ export class Trimmer {
     this.time = root.querySelector(".edit-time")!;
     this.hint = root.querySelector(".edit-hint")!;
     this.actions = [...root.querySelectorAll<HTMLButtonElement>('[data-edit="keep"], [data-edit="remove"], [data-edit="clips"]')];
+    this.slowButton = root.querySelector('[data-edit="slowmo"]')!;
     this.playButton = root.querySelector(".edit-play")!;
     this.muteButton = root.querySelector(".edit-mute")!;
+    this.modeButton = root.querySelector(".edit-mode")!;
     this.syncMute();
     this.speed = root.querySelector(".edit-speed select")!;
 
@@ -83,12 +91,12 @@ export class Trimmer {
       else if (action === "back") this.skip(-SKIP_SECONDS);
       else if (action === "forward") this.skip(SKIP_SECONDS);
       else if (action === "mute") this.toggleMute();
+      else if (action === "mode") this.setEditing(!this.editMode);
       else this.run(action as EditMode);
       this.returnFocus();
     });
     this.speed.addEventListener("change", () => {
-      this.rate = Number(this.speed.value);
-      if (this.video) this.video.playbackRate = this.video.defaultPlaybackRate = this.rate;
+      this.setRate(Number(this.speed.value));
       this.returnFocus();
     });
     this.track.addEventListener("pointerdown", (e) => this.onPointerDown(e));
@@ -100,7 +108,7 @@ export class Trimmer {
     this.video = video;
     this.root.hidden = false;
     video.muted = this.muted;
-    video.defaultPlaybackRate = video.playbackRate = this.rate;
+    this.setRate(1);
     const on = (event: string, handler: () => void) =>
       video.addEventListener(event, () => {
         if (video === this.video) handler();
@@ -139,11 +147,32 @@ export class Trimmer {
     this.syncMute();
   }
 
+  get editing() {
+    return this.editMode;
+  }
+
+  setEditing(on: boolean) {
+    if (on === this.editMode) return;
+    this.editMode = on;
+    this.modeButton.setAttribute("aria-pressed", String(on));
+    this.root.classList.toggle("editing", on);
+    this.render();
+    this.opts.onModeChange();
+  }
+
   toggle() {
     const video = this.video;
     if (!video) return;
     if (video.paused || video.ended) video.play().catch(() => {});
     else video.pause();
+  }
+
+  stepSpeed(step: 1 | -1) {
+    const video = this.video;
+    if (!video) return;
+    const index = Math.min(SPEEDS.length - 1, Math.max(0, SPEEDS.indexOf(this.rate) + step));
+    this.setRate(SPEEDS[index]);
+    if (video.paused || video.ended) video.play().catch(() => {});
   }
 
   skip(seconds: number) {
@@ -168,6 +197,12 @@ export class Trimmer {
     marks.sections = normalize([...marks.sections, { start: marks.pendingIn, end }]);
     marks.pendingIn = null;
     this.render();
+  }
+
+  private setRate(rate: number) {
+    this.rate = rate;
+    this.speed.value = String(rate);
+    if (this.video) this.video.playbackRate = this.video.defaultPlaybackRate = rate;
   }
 
   private syncMute() {
@@ -212,10 +247,16 @@ export class Trimmer {
     this.render();
   }
 
+  saveClips() {
+    if (!this.item) return;
+    if (!this.current.sections.length) return this.opts.onHint("Mark a section with I and O first");
+    this.run("clips");
+  }
+
   private run(mode: EditMode) {
     if (!this.item) return;
     const sections = this.current.sections;
-    if (sections.length) this.opts.onRun(this.item, sections.map((s) => ({ ...s })), mode);
+    if (sections.length || mode === "slowmo") this.opts.onRun(this.item, sections.map((s) => ({ ...s })), mode);
   }
 
   private render() {
@@ -240,12 +281,15 @@ export class Trimmer {
 
     const total = sections.reduce((sum, s) => sum + s.end - s.start, 0);
     this.hint.textContent =
-      pendingIn !== null
+      !this.editMode && pendingIn === null && !sections.length
+        ? "Press E to edit · I and O mark sections, S saves them as clips, ← → change speed"
+        : pendingIn !== null
         ? `In at ${formatTime(pendingIn)} · press O to set the out point`
         : sections.length
           ? `${sections.length} section${sections.length === 1 ? "" : "s"} · ${formatTime(total)} selected`
           : "Press I to mark an in point and O to mark an out point";
     for (const button of this.actions) button.disabled = !sections.length;
+    this.slowButton.dataset.tip = slowmoTip(this.item, sections.length > 0);
     this.lastTime = "";
     this.paint();
   }
@@ -303,6 +347,16 @@ export class Trimmer {
     this.track.addEventListener("pointerup", up);
     this.track.addEventListener("pointercancel", up);
   }
+}
+
+function slowmoTip(item: MediaItem, sections: boolean) {
+  const scope = sections ? "Slow the selected sections, joined, to half speed" : "Slow the whole video to half speed";
+  const fps = Math.round(item.fps);
+  if (!fps) return `${scope}, without sound`;
+  if (item.fps >= LOSSLESS_SLOW_FPS) {
+    return `${scope} at ${Math.round(item.fps / 2)} fps, keeping every frame${sections ? "" : " as a lossless copy"}, without sound`;
+  }
+  return `${scope} at ${fps} fps, without sound. Each frame shows twice, so motion looks choppy`;
 }
 
 function normalize(sections: Section[]) {

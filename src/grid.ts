@@ -1,4 +1,4 @@
-import { aspectOf, mediaUrl, thumbUrl, type MediaItem } from "./api";
+import { aspectOf, mediaUrl, nameTags, TAG_RING, thumbUrl, type MediaItem } from "./api";
 import { firstRowBelow, justify, type Layout, type Span } from "./layout";
 import { icons } from "./icons";
 
@@ -502,7 +502,9 @@ export class Grid {
   private createTile(index: number) {
     const item = this.items[index];
     const tile = document.createElement("div");
-    tile.className = "tile";
+    const tags = nameTags(item);
+    tile.className = ["tile", ...tags].join(" ");
+    if (tags.includes("slowmo")) tile.insertAdjacentHTML("beforeend", TAG_RING);
     tile.dataset.index = String(index);
     tile.dataset.path = item.path;
     tile.dataset.modified = String(item.modified);

@@ -9,6 +9,8 @@
   --muted: #9a9a9a;
   --kodak: #f7b500;
   --kodak-ink: #1c1600;
+  --clip: rgba(94, 194, 214, 0.75);
+  --slowmo: rgba(196, 160, 255, 0.85);
   --bar-h: 52px;
   --traffic: 84px;
   --radius-s: 2px;
@@ -522,6 +524,25 @@ button {
 
 .grid-canvas.settling .section-header {
   transition: transform 200ms ease;
+}
+
+.tile.clip,
+.strip-thumb.clip {
+  outline: 2px solid var(--clip);
+  outline-offset: -2px;
+}
+
+.tag-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1.5px dashed var(--slowmo);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.clip > .tag-ring {
+  inset: 2px;
 }
 
 .tile.selected {
@@ -1338,6 +1359,32 @@ body.selecting .grid-canvas {
 .frame.is-video {
   position: absolute;
   inset: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+
+.video-box {
+  --ratio: 16 / 9;
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  aspect-ratio: var(--ratio);
+}
+
+.fps-pill {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .frame video {
@@ -1715,6 +1762,11 @@ body.fullscreen {
   flex: none;
   height: 28px;
   padding: 0 12px;
+}
+
+.editbar .edit-mode[aria-pressed="true"] {
+  color: var(--kodak);
+  background: rgba(247, 181, 0, 0.14);
 }
 
 .editbar .secondary:disabled {

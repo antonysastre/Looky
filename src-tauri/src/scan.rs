@@ -32,6 +32,7 @@ pub struct MediaItem {
     modified: u64,
     width: u32,
     height: u32,
+    fps: f32,
 }
 
 #[derive(Serialize)]
@@ -113,6 +114,7 @@ fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
         .unwrap_or(0);
 
     let raw = kind == Kind::Image && crate::raw::is_raw(&path);
+    let mut fps = 0.0;
     let (mut width, mut height) = match kind {
         Kind::Image if raw => crate::raw::inspect(&path)
             .and_then(|r| r.display_size())
@@ -120,7 +122,13 @@ fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
         Kind::Image => imagesize::size(&path)
             .map(|s| (s.width as u32, s.height as u32))
             .unwrap_or((0, 0)),
-        Kind::Video => crate::video::dimensions(&path, &extension(&path)).unwrap_or((0, 0)),
+        Kind::Video => match crate::video::inspect(&path, &extension(&path)) {
+            Some(info) => {
+                fps = info.fps;
+                (info.width, info.height)
+            }
+            None => (0, 0),
+        },
     };
     if kind == Kind::Image && !raw && matches!(orientation(&path), 5..=8) {
         std::mem::swap(&mut width, &mut height);
@@ -134,6 +142,7 @@ fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
         modified,
         width,
         height,
+        fps,
     })
 }
 

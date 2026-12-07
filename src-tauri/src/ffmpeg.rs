@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub(crate) const DISK_FULL: &str = "The disk is full";
 const CLUSTER_GAP: f64 = 10.0;
 const MAX_INPUTS: usize = 6;
+const LOSSLESS_SLOW_FPS: f64 = 47.0;
 const STANDARD_RATES: &[(f64, &str)] = &[
     (23.976, "24000/1001"),
     (24.0, "24"),
@@ -205,7 +206,7 @@ impl Clip {
         })
     }
 
-    pub(crate) fn encoder_args(&self, webm: bool) -> Vec<String> {
+    pub(crate) fn encoder_args(&self, webm: bool, audio: bool) -> Vec<String> {
         let mut args: Vec<String> = Vec::new();
         let video_codec: &[&str] = if webm {
             &[
@@ -238,7 +239,7 @@ impl Clip {
                 args.extend([flag.to_string(), v.to_string()]);
             }
         }
-        if self.audio.is_some() {
+        if audio {
             let audio_codec: &[&str] = if webm {
                 &["-c:a", "libopus", "-b:a", "160k"]
             } else {
@@ -252,7 +253,47 @@ impl Clip {
         args
     }
 
-    pub(crate) fn cut_args(&self, input: &str, ext: &str, spans: &[(f64, f64)]) -> Vec<String> {
+    pub(crate) fn retimes_losslessly(&self) -> bool {
+        self.fps() >= LOSSLESS_SLOW_FPS
+            && matches!(self.ext.as_str(), "mp4" | "mov" | "m4v" | "webm")
+    }
+
+    pub(crate) fn slow_copy_args(&self, input: &str, ext: &str) -> Vec<String> {
+        let mut args: Vec<String> = [
+            "-itsscale",
+            "2",
+            "-i",
+            input,
+            "-map",
+            "0:v:0",
+            "-c:v",
+            "copy",
+            "-an",
+        ]
+        .map(String::from)
+        .to_vec();
+        if ext != "webm" {
+            args.extend(["-movflags", "+faststart"].map(String::from));
+        }
+        args
+    }
+
+    fn slow_rate(&self) -> String {
+        let fps = self.fps_expr();
+        if self.fps() >= LOSSLESS_SLOW_FPS {
+            half_rate(&fps)
+        } else {
+            fps
+        }
+    }
+
+    pub(crate) fn cut_args(
+        &self,
+        input: &str,
+        ext: &str,
+        spans: &[(f64, f64)],
+        slow: bool,
+    ) -> Vec<String> {
         let webm = ext == "webm";
         let fps = self.fps_expr();
         let rate = match fps.split_once('/') {
@@ -260,7 +301,12 @@ impl Clip {
             None => fps.parse().unwrap_or(30.0),
         };
         let pix = self.pixel_format(webm);
-        let audio = self.audio_format(webm);
+        let audio = if slow { None } else { self.audio_format(webm) };
+        let retime = if slow {
+            format!("setpts=2*PTS,fps={},", self.slow_rate())
+        } else {
+            String::new()
+        };
 
         let mut args: Vec<String> = Vec::new();
         let mut graph = String::new();
@@ -307,7 +353,7 @@ impl Clip {
             }
         }
         graph += &format!(
-            "{joined}concat=n={count}:v=1:a={}{};[jv]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format={pix}[v]",
+            "{joined}concat=n={count}:v=1:a={}{};[jv]{retime}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format={pix}[v]",
             u8::from(audio.is_some()),
             if audio.is_some() { "[jv][ja]" } else { "[jv]" }
         );
@@ -321,9 +367,23 @@ impl Clip {
         if audio.is_some() {
             args.extend(["-map", "[a]"].map(String::from));
         }
-        args.extend(self.encoder_args(webm));
+        args.extend(self.encoder_args(webm, audio.is_some()));
         args
     }
+}
+
+fn half_rate(expr: &str) -> String {
+    if let Some((num, den)) = expr.split_once('/') {
+        if let (Ok(num), Ok(den)) = (num.parse::<u64>(), den.parse::<u64>()) {
+            return if num % 2 == 0 {
+                format!("{}/{den}", num / 2)
+            } else {
+                format!("{num}/{}", den * 2)
+            };
+        }
+    }
+    let half = format!("{:.3}", expr.parse::<f64>().unwrap_or(30.0) / 2.0);
+    half.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn clusters(spans: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
@@ -580,6 +640,15 @@ mod tests {
         assert!(groups
             .iter()
             .any(|g| g.contains(&(420.0, 421.0)) && g.contains(&(400.0, 401.0))));
+    }
+
+    #[test]
+    fn halves_frame_rates_exactly() {
+        assert_eq!(half_rate("120"), "60");
+        assert_eq!(half_rate("50"), "25");
+        assert_eq!(half_rate("60000/1001"), "30000/1001");
+        assert_eq!(half_rate("120000/1001"), "60000/1001");
+        assert_eq!(half_rate("239.760"), "119.88");
     }
 
     #[test]

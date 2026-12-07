@@ -21,6 +21,7 @@ pub enum Mode {
     Keep,
     Remove,
     Clips,
+    Slowmo,
 }
 
 #[derive(Serialize)]
@@ -64,12 +65,14 @@ fn edit(
         return Err("Couldn’t read the video’s length".into());
     }
     let frame = 1.0 / clip.fps();
+    let whole = mode == Mode::Slowmo && sections.is_empty();
     let marked = merge(sections, clip.duration);
-    if marked.is_empty() {
+    if marked.is_empty() && !whole {
         return Err("None of the marked sections fall inside the video".into());
     }
     let spans = match mode {
-        Mode::Keep => join(widen(&marked, frame, clip.duration)),
+        Mode::Slowmo if whole => vec![(0.0, clip.duration)],
+        Mode::Keep | Mode::Slowmo => join(widen(&marked, frame, clip.duration)),
         Mode::Clips => widen(&marked, frame, clip.duration),
         Mode::Remove => complement(&marked, clip.duration, frame),
     };
@@ -89,7 +92,8 @@ fn edit(
         let name = match mode {
             Mode::Keep => format!("{stem} edit"),
             Mode::Remove => format!("{stem} cut"),
-            Mode::Clips => format!("{stem} clip {}", i + 1),
+            Mode::Clips => format!("clip_{stem} {}", i + 1),
+            Mode::Slowmo => format!("slowmo_{stem}"),
         };
         match crate::files::reserve_path(folder, &name, ext) {
             Ok(target) => {
@@ -106,9 +110,10 @@ fn edit(
     }
 
     let input = Input::new(path);
+    let stretch = if mode == Mode::Slowmo { 2.0 } else { 1.0 };
     let lengths: Vec<f64> = outputs_spans
         .iter()
-        .map(|spans| spans.iter().map(|(start, end)| end - start).sum())
+        .map(|spans| stretch * spans.iter().map(|(start, end)| end - start).sum::<f64>())
         .collect();
     let total = lengths.iter().sum::<f64>().max(0.001);
     let mut finished = 0.0;
@@ -121,7 +126,11 @@ fn edit(
         let result = if full {
             Err(DISK_FULL.to_string())
         } else {
-            let args = clip.cut_args(input.arg(), ext, &outputs_spans[i]);
+            let args = if whole && clip.retimes_losslessly() {
+                clip.slow_copy_args(input.arg(), ext)
+            } else {
+                clip.cut_args(input.arg(), ext, &outputs_spans[i], mode == Mode::Slowmo)
+            };
             let before = finished;
             run_ffmpeg(job, args, output.render(), lengths[i], &|fraction| {
                 on_progress((before + fraction * lengths[i]) / total)
