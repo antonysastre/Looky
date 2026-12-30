@@ -59,7 +59,7 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
     }
 }
 
-fn is_hidden(path: &Path) -> bool {
+pub fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.starts_with('.'))

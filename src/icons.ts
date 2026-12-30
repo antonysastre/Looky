@@ -11,6 +11,8 @@ export const icons = {
   skipBack: svg(`<path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/>`),
   skipForward: svg(`<path d="M13 6l6 6-6 6M5 6l6 6-6 6"/>`),
   folder: svg(`<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>`),
+  sidebar: svg(`<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M9 5v14"/>`),
+  up: svg(`<path d="M12 19V5M6 11l6-6 6 6"/>`),
   check: svg(`<path d="M5.5 12.5l4 4 9-9.5"/>`),
   close: svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
   prev: svg(`<path d="M15 5l-7 7 7 7"/>`),

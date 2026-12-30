@@ -88,14 +88,27 @@ fn restore(from: &Path, to: &Path, created: Option<&Path>) -> Result<(), String>
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    match std::fs::File::create_new(to) {
+    let folder = from.is_dir();
+    let reserved = if folder {
+        std::fs::create_dir(to)
+    } else {
+        std::fs::File::create_new(to).map(drop)
+    };
+    match reserved {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(format!("Another “{name}” is already in its place"));
         }
         Err(e) => return Err(e.to_string()),
-        Ok(_) => {}
+        Ok(()) => {}
     }
-    claim(from, to).map_err(|e| e.to_string())?;
+    if folder {
+        std::fs::rename(from, to).map_err(|e| {
+            let _ = std::fs::remove_dir(to);
+            e.to_string()
+        })?;
+    } else {
+        claim(from, to).map_err(|e| e.to_string())?;
+    }
     if let Some(top) = created {
         for dir in from
             .ancestors()
@@ -156,7 +169,7 @@ pub fn reserve_path(folder: &Path, stem: &str, ext: &str) -> std::io::Result<Pat
     unreachable!()
 }
 
-fn candidates<'a>(
+pub fn candidates<'a>(
     folder: &'a Path,
     stem: &'a str,
     ext: &'a str,
@@ -170,4 +183,45 @@ fn candidates<'a>(
         1 => folder.join(format!("{stem}{ext}")),
         n => folder.join(format!("{stem} {n}{ext}")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trashed_folder_goes_back_with_its_contents_unless_its_place_is_taken() {
+        let root = std::env::temp_dir().join(format!("looky-restore-{}", std::process::id()));
+        let trash = root.join("trash");
+        let keep = root.join("shoot").join("Keep");
+        std::fs::create_dir_all(keep.join("Best")).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(keep.join("Best").join("a.jpg"), b"a").unwrap();
+
+        std::fs::rename(&keep, trash.join("Keep")).unwrap();
+        let back = restore(&trash.join("Keep"), &keep, None);
+        let whole = keep.join("Best").join("a.jpg").is_file() && !trash.join("Keep").exists();
+
+        std::fs::rename(&keep, trash.join("Keep")).unwrap();
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("new.jpg"), b"n").unwrap();
+        let taken = restore(&trash.join("Keep"), &keep, None);
+        let untouched = keep.join("new.jpg").is_file()
+            && trash.join("Keep").join("Best").join("a.jpg").is_file();
+        let gone = restore(
+            &trash.join("Missing"),
+            &root.join("shoot").join("Missing"),
+            None,
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(back, Ok(()));
+        assert!(whole);
+        assert_eq!(
+            taken,
+            Err("Another “Keep” is already in its place".to_string())
+        );
+        assert!(untouched);
+        assert!(gone.is_err());
+    }
 }

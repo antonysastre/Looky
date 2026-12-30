@@ -2,15 +2,19 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   baseName,
+  collator,
   isDir,
+  isWithin,
   keyOf,
   moveBack,
   moveToFolder,
   moveToTrash,
   normalizePath,
   parentDir,
+  rebase,
   scanFolder,
   JOB_CANCELLED,
   cancelJob,
@@ -30,7 +34,9 @@ import { SLOTS, SortFolders } from "./cull";
 import { Grid, type Section } from "./grid";
 import { icons } from "./icons";
 import { Jobs, type Job } from "./jobs";
+import { ContextMenu } from "./menu";
 import { installTooltips } from "./tooltip";
+import { FolderTree } from "./tree";
 import { Viewer } from "./viewer";
 
 type Filter = "all" | Kind;
@@ -62,7 +68,6 @@ const state = {
   loadId: 0,
 };
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const comparators: Record<Sort, (a: MediaItem, b: MediaItem) => number> = {
   name: (a, b) => collator.compare(a.name, b.name) || collator.compare(a.path, b.path),
   newest: (a, b) => b.modified - a.modified,
@@ -156,10 +161,30 @@ recursiveButton.setAttribute("aria-pressed", String(state.recursive));
 groupButton.setAttribute("aria-pressed", String(state.group));
 groupButton.hidden = !state.recursive;
 
+const itemMenu = new ContextMenu<string[]>([
+  ["Show in Finder", (paths) => revealItemInDir(paths)],
+  null,
+  ["Move to Trash", (paths) => queue(() => trash(paths))],
+]);
+
 const grid = new Grid(scroller, {
   onOpen: (index) => viewer.open(state.visible, index),
+  onMenu: (e, paths) => itemMenu.popup(e, paths),
   onFolder: (folder) => loadFolder(folder),
   onMarks: renderSelection,
+  onDrag: (paths) =>
+    paths.length
+      ? {
+          label: named(itemsAt(paths)),
+          move: (x, y) => tree.aim(x, y) !== null,
+          drop: (x, y) => {
+            const folder = tree.aim(x, y);
+            tree.aim();
+            if (folder) queue(() => moveInto(paths, folder));
+          },
+          cancel: () => tree.aim(),
+        }
+      : null,
 });
 grid.setRowHeight(state.rowHeight);
 
@@ -172,7 +197,8 @@ const viewer = new Viewer(app, $("toolbar"), {
     grid.reveal(index);
     if (rescanPending) rescan();
   },
-  onTrash: trashAt,
+  onTrash: (item) => queue(() => trash([item.path])),
+  onMenu: (e, item) => itemMenu.popup(e, [item.path]),
   folderLabel,
   gridLabel: () => baseName(state.folder),
   onFolder: (item) => loadFolder(parentDir(item.path), item.path, false),
@@ -180,6 +206,21 @@ const viewer = new Viewer(app, $("toolbar"), {
   onEdit: startEdit,
   onHint: (text) => toast(text),
 });
+
+const tree = new FolderTree($("tree"), {
+  onOpen: (folder) => loadFolder(folder),
+  onFocus: focusFolder,
+  onMoved: folderMoved,
+  onTrash: (folder) => queue(() => trashFolder(folder)),
+  onHint: (text) => toast(text),
+});
+const sidebar = $("sidebar");
+const sidebarButton = $<HTMLButtonElement>("sidebar-toggle");
+sidebarButton.innerHTML = icons.sidebar;
+sidebarButton.addEventListener("click", () => setSidebar(sidebar.hidden === true));
+setSidebar(prefs.get("sidebar", true));
+$("folder-up").innerHTML = icons.up;
+$("folder-up").addEventListener("click", goUp);
 
 const extractButton = $<HTMLButtonElement>("extract");
 extractButton.addEventListener("click", startExtract);
@@ -218,6 +259,13 @@ listen<{ path: string; done: number; total: number }>("scan-progress", ({ payloa
   $("folder-count").textContent = `Reading ${payload.done.toLocaleString()} of ${payload.total.toLocaleString()}…`;
   setLoading(payload.done / Math.max(1, payload.total));
 });
+
+function setSidebar(open: boolean) {
+  sidebar.hidden = !open;
+  prefs.set("sidebar", open);
+  sidebarButton.setAttribute("aria-pressed", String(open));
+  sidebarButton.dataset.tip = open ? "Hide folders" : "Show folders";
+}
 
 function syncSortFolderButtons(open: boolean) {
   for (const button of [sortFoldersButton, viewerSortFoldersButton]) {
@@ -271,7 +319,9 @@ function refresh(keepPath?: string, keepScroll = false) {
   grid.setItems(state.visible, selected, sections, keepScroll);
 
   if (!state.folder) return;
-  if (!state.all.length) {
+  if (reading) {
+    showMessage(null);
+  } else if (!state.all.length) {
     showMessage("This folder has no photos or videos.", state.recursive
       ? { label: "Open another folder", run: chooseFolder }
       : { label: "Include subfolders", run: () => setRecursive(true) });
@@ -290,9 +340,11 @@ function refresh(keepPath?: string, keepScroll = false) {
 
 async function loadFolder(target: string, focusPath?: string, openFocused = true, fromHistory = false) {
   const folder = normalizePath(target);
+  const selected = state.visible[grid.selected]?.path;
   if (state.folder && folder !== state.folder && !fromHistory) {
-    history.push({ folder: state.folder, selected: state.visible[grid.selected]?.path });
+    history.push({ folder: state.folder, selected });
   }
+  const keep = focusPath ?? (folder === state.folder ? selected : undefined);
   backButton.hidden = !history.length;
   backButton.dataset.tip = history.length ? `Back to ${baseName(history[history.length - 1].folder)}` : "";
   if (viewer.isOpen) viewer.close();
@@ -301,13 +353,17 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
   app.classList.add("has-folder");
   $("empty").hidden = true;
   $("controls").hidden = false;
+  sidebarButton.hidden = false;
   $("folder-name").textContent = baseName(folder);
   $("folder-name").dataset.tip = folder;
   $("folder-count").textContent = "Reading folder…";
   getCurrentWindow().setTitle(baseName(folder));
-  rememberRecent(folder);
+  tree.show(folder);
+  rememberRecent(tree.root);
 
   reading = folder;
+  state.all = [];
+  refresh();
   const loading = startLoading();
   try {
     const items = await scanFolder(folder, state.recursive);
@@ -315,9 +371,9 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     reading = "";
     state.all = items;
     $("folder-count").textContent = countLabel(items);
-    refresh(focusPath);
+    refresh(keep);
     if (focusPath && openFocused && grid.selected >= 0) viewer.open(state.visible, grid.selected);
-    else scroller.focus({ preventScroll: true });
+    else if (focusIsFree(folder)) scroller.focus({ preventScroll: true });
   } catch (error) {
     if (loadId !== state.loadId) return;
     reading = "";
@@ -330,9 +386,25 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
   }
 }
 
+function focusIsFree(folder: string) {
+  const active = document.activeElement;
+  return !active || active === document.body || scroller.contains(active) || tree.isFocusedOn(folder);
+}
+
+function openRoot(target: string) {
+  tree.show(normalizePath(target), true);
+  return loadFolder(target);
+}
+
+function focusFolder(folder: string) {
+  if (folder !== state.folder) return void openRoot(folder);
+  tree.show(folder, true);
+  rememberRecent(tree.root);
+}
+
 async function openPath(target: string) {
   const path = normalizePath(target);
-  if (await isDir(path)) return loadFolder(path);
+  if (await isDir(path)) return openRoot(path);
   const folder = parentDir(path);
   if (viewer.isOpen) viewer.close();
   if (folder === state.folder) {
@@ -354,7 +426,7 @@ function goUp() {
 
 async function chooseFolder() {
   const picked = await openDialog({ directory: true, defaultPath: state.folder || undefined });
-  if (typeof picked === "string") loadFolder(picked);
+  if (typeof picked === "string") openRoot(picked);
 }
 
 interface Moved {
@@ -366,6 +438,7 @@ interface Moved {
 interface Undo {
   moves: Moved[];
   message: string;
+  folder?: { from: string; to: string };
 }
 
 const UNDO_LIMIT = 100;
@@ -378,6 +451,13 @@ function queue(op: () => Promise<unknown>) {
     (error) => void toast(`Something went wrong: ${error}`),
   );
   return fileOps;
+}
+
+function queueHere(op: () => Promise<unknown>) {
+  const loadId = state.loadId;
+  return queue(async () => {
+    if (loadId === state.loadId) await op();
+  });
 }
 
 function remember(entry: Undo) {
@@ -406,13 +486,8 @@ function report(done: string, failed: string[], verb: string) {
   toast(done ? `${done} · ${reason}` : `Couldn’t ${verb}: ${reason}`);
 }
 
-function trashAt(index: number) {
-  const path = state.visible[index]?.path;
-  return path ? queue(() => trash([path])) : Promise.resolve();
-}
-
 function trashTargets() {
-  if (targets().length) queue(() => trash(targets()));
+  if (targets().length) queueHere(() => trash(targets()));
 }
 
 async function trash(paths: string[]) {
@@ -444,13 +519,15 @@ async function trash(paths: string[]) {
 function sortInto(slot: number) {
   if (!targets().length) return;
   sortFolders.flash(slot);
-  queue(() => sortPaths(targets(), slot));
+  queueHere(() => sortPaths(targets(), slot));
 }
 
 async function sortPaths(paths: string[], slot: number) {
   const name = sortFolders.name(slot);
-  if (!name) return;
-  const folder = `${state.folder}/${name}`;
+  if (name) await moveInto(paths, `${state.folder}/${name}`, name);
+}
+
+async function moveInto(paths: string[], folder: string, name = baseName(folder)) {
   const picked = itemsAt(paths);
   const items = picked.filter((i) => parentDir(i.path) !== folder);
   if (!items.length) {
@@ -474,7 +551,7 @@ async function sortPaths(paths: string[], slot: number) {
   finish();
   settle(
     new Map(
-      moves.map(({ item, from }) => [item.path, state.recursive ? { ...item, path: from, name: baseName(from) } : null]),
+      moves.map(({ item, from }) => [item.path, inView(from) ? { ...item, path: from, name: baseName(from) } : null]),
     ),
   );
   const movedItems = moves.map((m) => m.item);
@@ -486,6 +563,7 @@ function undo() {
   queue(async () => {
     const entry = undoStack.pop();
     if (!entry) return toast("Nothing to undo");
+    if (entry.folder) return putFolderBack(entry.folder, entry.message);
     const restored: Moved[] = [];
     const failed: string[] = [];
     const total = entry.moves.length;
@@ -508,6 +586,50 @@ function undo() {
         : "";
     report(done, failed, "undo");
   });
+}
+
+async function trashFolder(folder: string) {
+  const name = baseName(folder);
+  let trashed: string | null;
+  try {
+    trashed = await moveToTrash(folder);
+  } catch (error) {
+    return toast(`Couldn’t move “${name}” to the Trash: ${error}`);
+  }
+  if (trashed) remember({ moves: [], message: `Put back “${name}”`, folder: { from: trashed, to: folder } });
+  toast(`Moved “${name}” to the Trash${trashed ? " · ⌘Z to undo" : ""}`);
+  if (isWithin(state.folder, folder)) loadFolder(parentDir(folder), undefined, true, true);
+  else if (state.recursive && isWithin(folder, state.folder)) rescan();
+}
+
+async function putFolderBack(folder: { from: string; to: string }, message: string) {
+  try {
+    await moveBack(folder.from, folder.to, null);
+  } catch (error) {
+    return toast(`Couldn’t undo: ${error}`);
+  }
+  toast(message);
+  if (state.recursive && isWithin(folder.to, state.folder)) rescan();
+}
+
+function folderMoved(from: string, to: string) {
+  const moved = (path: string) => rebase(path, from, to);
+  for (const entry of history) {
+    entry.folder = moved(entry.folder);
+    entry.selected &&= moved(entry.selected);
+  }
+  for (const entry of undoStack) {
+    entry.moves = entry.moves.map((move) => ({
+      item: { ...move.item, path: moved(move.item.path) },
+      from: moved(move.from),
+      created: move.created && moved(move.created),
+    }));
+    if (entry.folder) entry.folder.to = moved(entry.folder.to);
+  }
+  prefs.set("recent", prefs.get<string[]>("recent", []).map(moved));
+  const selected = state.visible[grid.selected]?.path;
+  if (moved(state.folder) !== state.folder) loadFolder(moved(state.folder), selected && moved(selected), false, true);
+  else if (state.recursive && from.startsWith(`${state.folder}/`)) rescan();
 }
 
 function putBack(moves: Moved[]) {
@@ -748,7 +870,7 @@ function renderRecent() {
       button.innerHTML = `${icons.folder}<span class="recent-name"></span><span class="recent-path"></span>`;
       button.querySelector(".recent-name")!.textContent = baseName(folder);
       button.querySelector(".recent-path")!.textContent = parentDir(folder);
-      button.onclick = () => loadFolder(folder);
+      button.onclick = () => openRoot(folder);
       li.append(button);
       return li;
     }),
@@ -838,8 +960,10 @@ sortSelect.addEventListener("change", () => {
   state.sort = sortSelect.value as Sort;
   prefs.set("sort", state.sort);
   refresh();
+  scroller.focus({ preventScroll: true });
 });
 sizeInput.addEventListener("input", () => setRowHeight(Number(sizeInput.value)));
+sizeInput.addEventListener("pointerup", () => scroller.focus({ preventScroll: true }));
 document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((b) => {
   b.addEventListener("click", () => setFilter(b.dataset.filter as Filter));
 });
@@ -877,12 +1001,14 @@ window.addEventListener("keydown", (e) => {
   const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
   if (mod && !e.shiftKey && keyOf(e) === "z" && !typing) {
     e.preventDefault();
-    return undo();
+    if (!e.repeat) undo();
+    return;
   }
   const slot = Number(e.key);
   if (!typing && !mod && !e.altKey && slot >= 1 && slot <= SLOTS && sortFolders.name(slot)) {
     e.preventDefault();
-    return sortInto(slot);
+    if (!e.repeat && !sidebar.contains(target)) sortInto(slot);
+    return;
   }
   if (e.key === "Escape" && jobs.isOpen && !typing) {
     e.preventDefault();
@@ -921,13 +1047,19 @@ window.addEventListener("keydown", (e) => {
   else if (mod && keyOf(e) === "a") grid.selectAll();
   else if (mod && (e.key === "=" || e.key === "+")) setRowHeight(state.rowHeight + 40);
   else if (mod && e.key === "-") setRowHeight(state.rowHeight - 40);
-  else if (mod && e.key === "Backspace") trashTargets();
-  else if (e.key === "Escape" && grid.marked.length) grid.clearMarks();
+  else if (mod && e.key === "Backspace") {
+    if (!e.repeat) trashTargets();
+  } else if (e.key === "Escape" && grid.marked.length) grid.clearMarks();
   else if (e.key === "Escape" && state.query) {
     searchInput.value = state.query = "";
     refresh();
   } else return;
   e.preventDefault();
+});
+
+window.addEventListener("contextmenu", (e) => {
+  const editable = e.target instanceof HTMLInputElement && e.target.type !== "range";
+  if (!editable) e.preventDefault();
 });
 
 scroller.addEventListener(

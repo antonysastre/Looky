@@ -26,6 +26,7 @@ rayon = "1"
 walkdir = "2"
 percent-encoding = "2"
 trash = "5"
+notify = "9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }

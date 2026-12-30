@@ -3,6 +3,7 @@ mod edit;
 mod extract;
 mod ffmpeg;
 mod files;
+mod folders;
 mod jobs;
 mod media;
 mod raw;
@@ -130,6 +131,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(jobs::Running::default()))
         .manage(Opened(Mutex::new(Vec::new())))
+        .manage(folders::Watching::default())
         .manage(PendingOpen(Mutex::new(
             std::env::args()
                 .skip(1)
@@ -182,6 +184,10 @@ pub fn run() {
             files::move_to_trash,
             files::move_to_folder,
             files::move_back,
+            folders::list_folders,
+            folders::watch_folders,
+            folders::create_folder,
+            folders::rename_folder,
             stitch::stitch_videos,
             ffmpeg::video_format,
             jobs::cancel_job,

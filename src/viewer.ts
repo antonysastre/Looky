@@ -27,7 +27,8 @@ const MAX_SCALE = 16;
 interface Options {
   onIndexChange: (index: number) => void;
   onClose: (index: number) => void;
-  onTrash: (index: number) => Promise<void>;
+  onTrash: (item: MediaItem) => Promise<unknown>;
+  onMenu: (e: MouseEvent, item: MediaItem) => void;
   folderLabel: (item: MediaItem) => string;
   gridLabel: () => string;
   onFolder: (item: MediaItem) => void;
@@ -308,6 +309,10 @@ export class Viewer {
       };
       actions[action]?.();
     };
+    this.stage.addEventListener("contextmenu", (e) => {
+      const item = this.items[this.index];
+      if (item) this.opts.onMenu(e, item);
+    });
     this.root.addEventListener("click", onAction);
     this.bar.addEventListener("click", onAction);
 
@@ -689,7 +694,8 @@ export class Viewer {
   }
 
   private async trash() {
-    await this.opts.onTrash(this.index);
+    const item = this.items[this.index];
+    if (item) await this.opts.onTrash(item);
   }
 
   private wake() {

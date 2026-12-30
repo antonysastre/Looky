@@ -76,6 +76,26 @@ export const videoFormat = (path: string) => invoke<string>("video_format", { pa
 
 export const isDir = (path: string) => invoke<boolean>("is_dir", { path });
 
+export interface Folder {
+  path: string;
+  name: string;
+  count: number;
+  hasFolders: boolean;
+}
+
+export interface Listing {
+  count: number;
+  folders: Folder[];
+}
+
+export const listFolders = (path: string) => invoke<Listing>("list_folders", { path });
+
+export const watchFolders = (path: string) => invoke<void>("watch_folders", { path });
+
+export const createFolder = (parent: string) => invoke<string>("create_folder", { parent });
+
+export const renameFolder = (path: string, name: string) => invoke<string>("rename_folder", { path, name });
+
 export const takeOpenPath = () => invoke<string | null>("take_open_path");
 
 export const thumbUrl = (item: MediaItem) => `${convertFileSrc(item.path, "thumb")}?v=${item.modified}`;
@@ -122,6 +142,8 @@ export function formatTime(seconds: number) {
   return `${minutes}:${rest}`;
 }
 
+export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 export function keyOf(e: KeyboardEvent) {
   if (/^[a-zA-Z]$/.test(e.key)) return e.key.toLowerCase();
   if (e.key.length === 1 && /^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
@@ -137,6 +159,14 @@ export function parentDir(path: string) {
   const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   if (i > 0) return path.slice(0, i);
   return i === 0 ? path.slice(0, 1) : path;
+}
+
+export function isWithin(path: string, folder: string) {
+  return path === folder || path.startsWith(`${folder}/`);
+}
+
+export function rebase(path: string, from: string, to: string) {
+  return isWithin(path, from) ? to + path.slice(from.length) : path;
 }
 
 export function baseName(path: string) {

@@ -1,4 +1,5 @@
 import { aspectOf, mediaUrl, nameTags, TAG_RING, thumbUrl, type MediaItem } from "./api";
+import { watchDrag, type Drag } from "./drag";
 import { firstRowBelow, justify, type Layout, type Span } from "./layout";
 import { icons } from "./icons";
 
@@ -20,6 +21,8 @@ interface Options {
   onOpen: (index: number) => void;
   onFolder: (folder: string) => void;
   onMarks: (paths: string[]) => void;
+  onDrag: (paths: string[]) => Drag | null;
+  onMenu: (e: MouseEvent, paths: string[]) => void;
 }
 
 export class Grid {
@@ -67,7 +70,7 @@ export class Grid {
 
     scroller.addEventListener("scroll", () => this.schedule(), { passive: true });
     new ResizeObserver(() => {
-      if (this.scroller.clientWidth !== this.width) this.relayout();
+      if (this.scroller.clientWidth !== this.width) this.relayoutInPlace();
     }).observe(scroller);
 
     this.canvas.addEventListener("click", (e) => {
@@ -80,6 +83,16 @@ export class Grid {
       if (adding) return this.toggleMark(index);
       this.clearMarks();
       this.select(index, false);
+    });
+    this.canvas.addEventListener("pointerdown", (e) => {
+      const path = (e.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.path;
+      if (!path || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      watchDrag(e, () => this.opts.onDrag(this.selectionAt(path)));
+    });
+    this.canvas.addEventListener("contextmenu", (e) => {
+      const path = (e.target as HTMLElement).closest<HTMLElement>(".tile")?.dataset.path;
+      const paths = path ? this.selectionAt(path) : [];
+      if (paths.length) this.opts.onMenu(e, paths);
     });
     this.canvas.addEventListener("dblclick", (e) => {
       const tile = (e.target as HTMLElement).closest<HTMLElement>(".tile");
@@ -219,6 +232,15 @@ export class Grid {
     this.marked = this.items.map((i) => i.path);
     if (this.selected < 0) this.select(this.anchorIndex(), false);
     this.syncMarks();
+  }
+
+  private selectionAt(path: string) {
+    const index = this.indexOf.get(path);
+    if (index === undefined) return [];
+    if (this.marked.includes(path)) return [...this.marked];
+    this.clearMarks();
+    this.select(index, false);
+    return [path];
   }
 
   setPending(paths: string[], on: boolean) {
