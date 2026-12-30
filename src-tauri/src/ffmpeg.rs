@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub(crate) const DISK_FULL: &str = "The disk is full";
 const CLUSTER_GAP: f64 = 10.0;
 const MAX_INPUTS: usize = 6;
+const GRID_SLACK: f64 = 0.01;
 const LOSSLESS_SLOW_FPS: f64 = 47.0;
 const STANDARD_RATES: &[(f64, &str)] = &[
     (23.976, "24000/1001"),
@@ -335,8 +336,8 @@ impl Clip {
                 graph += &format!("[{k}:a:0]asplit={}{};", group.len(), labels("sa"));
             }
             for (j, (start, end)) in group.iter().enumerate() {
-                let first = ((start - origin) * rate - 1e-6).ceil().max(0.0);
-                let last = ((end - origin) * rate - 1e-6).ceil().max(first + 1.0);
+                let first = frame_at(start - origin, rate).max(0.0);
+                let last = frame_at(end - origin, rate).max(first + 1.0);
                 let (from, to) = (first / rate, last / rate);
                 graph += &format!(
                     "[sv{k}_{j}]trim=start_pts={first}:end_pts={last},setpts=PTS-STARTPTS[cv{count}];"
@@ -370,6 +371,10 @@ impl Clip {
         args.extend(self.encoder_args(webm, audio.is_some()));
         args
     }
+}
+
+fn frame_at(seconds: f64, rate: f64) -> f64 {
+    (seconds * rate - GRID_SLACK).ceil()
 }
 
 fn half_rate(expr: &str) -> String {
@@ -640,6 +645,17 @@ mod tests {
         assert!(groups
             .iter()
             .any(|g| g.contains(&(420.0, 421.0)) && g.contains(&(400.0, 401.0))));
+    }
+
+    #[test]
+    fn stepped_marks_keep_their_frame_count() {
+        for rate in [24000.0 / 1001.0, 30000.0 / 1001.0, 30.0, 120000.0 / 1001.0] {
+            let shown = f64::from(rate as f32);
+            for frames in [1.0, 300.0, 36000.0] {
+                assert_eq!(frame_at(frames / shown, rate), frames);
+            }
+        }
+        assert_eq!(frame_at(10.5 / 30.0, 30.0), 11.0);
     }
 
     #[test]
