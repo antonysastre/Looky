@@ -63,6 +63,16 @@ button {
   display: none !important;
 }
 
+kbd {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -345,16 +355,6 @@ button {
   overflow-wrap: anywhere;
   pointer-events: none;
   animation: tip-in 90ms ease-out;
-}
-
-.tip kbd {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--muted);
-  font: inherit;
-  font-size: 11px;
 }
 
 @keyframes tip-in {
@@ -718,10 +718,64 @@ button {
 
 .primary,
 .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 32px;
   padding: 0 16px;
   border-radius: var(--radius-m);
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.primary > kbd,
+.secondary > kbd {
+  margin-right: -8px;
+}
+
+.primary > svg,
+.secondary > svg {
+  margin-left: -4px;
+}
+
+.primary:disabled {
+  opacity: 0.4;
+  background: var(--kodak);
+}
+
+.secondary:disabled {
+  opacity: 0.4;
+  background: var(--surround-raised);
+}
+
+.primary kbd {
+  background: rgba(28, 22, 0, 0.14);
+  color: inherit;
+}
+
+.editbar,
+.selection-bar {
+  container-type: inline-size;
+}
+
+@container (max-width: 740px) {
+  .edit-row .primary > svg,
+  .edit-row .secondary > svg {
+    display: none;
+  }
+}
+
+@container (max-width: 640px) {
+  .edit-row kbd {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .selection-bar kbd {
+    display: none;
+  }
 }
 
 .primary {
@@ -883,19 +937,6 @@ button {
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-}
-
-#selection-trash,
-#stitch-run {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-#stitch-run:disabled {
-  opacity: 0.4;
-  background: var(--kodak);
 }
 
 .selecting .toast {
@@ -1283,9 +1324,11 @@ body.selecting .grid-canvas {
   flex: none;
   width: 24px;
   height: 24px;
+  padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
   background: var(--field);
+  color: inherit;
   font: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

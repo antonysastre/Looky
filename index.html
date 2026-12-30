@@ -82,7 +82,7 @@
           </div>
           <h2>Drop a folder here</h2>
           <p>Or open one to browse its photos and videos.</p>
-          <button class="primary" id="open-empty">Open folder</button>
+          <button class="primary" id="open-empty">Open</button>
           <div class="recent" id="recent" hidden>
             <h3>Recent</h3>
             <ul id="recent-list"></ul>
@@ -101,7 +101,7 @@
       <section class="jobs-panel" id="jobs-panel" aria-label="Jobs" hidden>
         <header class="jobs-header">
           <h2>Jobs</h2>
-          <button class="jobs-clear" id="jobs-clear">Clear finished</button>
+          <button class="jobs-clear" id="jobs-clear">Clear</button>
         </header>
         <ul class="jobs-list" id="jobs-list"></ul>
       </section>
@@ -112,9 +112,9 @@
           <p class="selection-title" id="selection-title"></p>
           <p class="selection-detail" id="selection-detail"></p>
         </div>
-        <button class="secondary" id="selection-clear" data-tip="Clear selection" data-key="Esc">Clear</button>
-        <button class="secondary" id="selection-trash" data-tip="Move to Trash" data-key="⌘⌫"></button>
-        <button class="primary" id="stitch-run" data-key="⌘J"></button>
+        <button class="secondary" id="selection-clear" data-tip="Clear selection" aria-keyshortcuts="Escape">Clear<kbd>Esc</kbd></button>
+        <button class="secondary" id="selection-trash" aria-keyshortcuts="Meta+Backspace"></button>
+        <button class="primary" id="stitch-run" aria-keyshortcuts="Meta+J"></button>
       </div>
 
       <div class="toast" id="toast" role="status" aria-live="polite">

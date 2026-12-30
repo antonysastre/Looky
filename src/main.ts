@@ -249,7 +249,7 @@ const stitchRun = $<HTMLButtonElement>("stitch-run");
 stitchRun.addEventListener("click", startStitch);
 $("selection-clear").addEventListener("click", () => grid.clearMarks());
 const selectionTrash = $<HTMLButtonElement>("selection-trash");
-selectionTrash.innerHTML = `${icons.trash}<span>Move to Trash</span>`;
+selectionTrash.innerHTML = `${icons.trash}<span>Trash</span><kbd>⌘⌫</kbd>`;
 selectionTrash.addEventListener("click", () => trashTargets());
 listen<{ id: number; progress: number }>("job-progress", (e) => jobs.progress(e.payload.id, e.payload.progress));
 
@@ -310,7 +310,7 @@ function refresh(keepPath?: string, keepScroll = false) {
   extractButton.hidden = !raws;
   const extractLabel = `Extract ${raws.toLocaleString()} JPEG${raws === 1 ? "" : "s"}`;
   if (extractButton.getAttribute("aria-label") !== extractLabel) {
-    extractButton.innerHTML = `${icons.extract}<span>${extractLabel}</span>`;
+    extractButton.innerHTML = `${icons.extract}<span>Extract</span>`;
     extractButton.setAttribute("aria-label", extractLabel);
   }
   state.sections = sections;
@@ -323,11 +323,11 @@ function refresh(keepPath?: string, keepScroll = false) {
     showMessage(null);
   } else if (!state.all.length) {
     showMessage("This folder has no photos or videos.", state.recursive
-      ? { label: "Open another folder", run: chooseFolder }
+      ? { label: "Open", run: chooseFolder }
       : { label: "Include subfolders", run: () => setRecursive(true) });
   } else if (!state.visible.length) {
     showMessage(query ? `Nothing named “${state.query.trim()}”.` : "Nothing of this type here.", {
-      label: "Show everything",
+      label: "Show all",
       run: () => {
         searchInput.value = state.query = "";
         setFilter("all");
@@ -380,7 +380,7 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     state.all = [];
     refresh();
     $("folder-count").textContent = "";
-    showMessage(`Couldn’t open this folder: ${error}`, { label: "Open another folder", run: chooseFolder });
+    showMessage(`Couldn’t open this folder: ${error}`, { label: "Open", run: chooseFolder });
   } finally {
     endLoading(loading);
   }
@@ -653,11 +653,10 @@ function markedItems() {
   return itemsAt(grid.marked);
 }
 
-function selectionHint() {
-  const slots = Array.from({ length: SLOTS }, (_, i) => sortFolders.name(i + 1))
+function sortHint() {
+  return Array.from({ length: SLOTS }, (_, i) => sortFolders.name(i + 1))
     .map((name, i) => (name ? `${i + 1} ${name}` : ""))
     .filter(Boolean);
-  return [...slots, "⌘⌫ Trash"].join(" · ");
 }
 
 function renderSelection() {
@@ -672,12 +671,12 @@ function renderSelection() {
   $("selection-title").textContent = `${countLabel(items)} selected`;
   stitchRun.hidden = !videos;
   const detail = $("selection-detail");
-  if (!videos) return void (detail.textContent = selectionHint());
+  if (!videos) return void (detail.textContent = sortHint().join(" · "));
   const key = items[0];
   stitchRun.disabled = items.length < 2;
-  stitchRun.innerHTML = `${icons.stitch}<span>${items.length > 1 ? `Stitch ${items.length}` : "Stitch"}</span>`;
+  stitchRun.innerHTML = `${icons.stitch}<span>Stitch</span><kbd>⌘J</kbd>`;
   stitchRun.dataset.tip = "Stitch in the key video’s format, in selection order";
-  if (items.length < 2) return void (detail.textContent = `⌘-click more videos to stitch · ${selectionHint()}`);
+  if (items.length < 2) return void (detail.textContent = ["⌘-click more videos to stitch", ...sortHint()].join(" · "));
   detail.textContent = `Key: ${key.name} · reading format…`;
   if (!formats.has(key.path)) formats.set(key.path, videoFormat(key.path).catch((e) => String(e)));
   formats.get(key.path)!.then((text) => {
