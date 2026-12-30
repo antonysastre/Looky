@@ -50,8 +50,8 @@ export const moveBack = (from: string, to: string, created: string | null) =>
 export const moveToFolder = (path: string, folder: string) =>
   invoke<{ path: string; created: string | null }>("move_to_folder", { path, folder });
 
-export const stitchVideos = (id: number, paths: string[]) =>
-  invoke<string>("stitch_videos", { id, paths });
+export const stitchVideos = (id: number, paths: string[], folder: string | null) =>
+  invoke<string>("stitch_videos", { id, paths, folder });
 
 export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 
@@ -67,8 +67,8 @@ export interface Edited {
   failures: string[];
 }
 
-export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode) =>
-  invoke<Edited>("edit_video", { id, path, sections, mode });
+export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode, folder: string | null) =>
+  invoke<Edited>("edit_video", { id, path, sections, mode, folder });
 
 export const JOB_CANCELLED = "Cancelled";
 

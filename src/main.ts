@@ -691,10 +691,17 @@ function startStitch() {
   const items = markedItems();
   if (items.length < 2 || items.some((i) => i.kind !== "video")) return;
   const key = items[0];
-  const job = jobs.add(`${stemOf(key.name)} stitched`, `${items.length} videos · ${baseName(parentDir(key.path))}`);
+  const folder = outputFolder();
+  const job = jobs.add(`${stemOf(key.name)} stitched`, `${items.length} videos · ${baseName(folder ?? parentDir(key.path))}`);
   grid.clearMarks();
   toast(`Stitching ${items.length} videos…`);
-  track(job, stitchVideos(job.id, items.map((i) => i.path)).then((output) => ({ outputs: [output], failures: [] })), "stitch");
+  track(job, stitchVideos(job.id, items.map((i) => i.path), folder).then((output) => ({ outputs: [output], failures: [] })), "stitch");
+}
+
+function outputFolder() {
+  const name = sortFolders.output;
+  if (!name) return null;
+  return state.folder.endsWith(`/${name}`) ? state.folder : `${state.folder}/${name}`;
 }
 
 const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: string }> = {
@@ -707,21 +714,23 @@ const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: stri
 const activeJobs = new Set<string>();
 
 function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
-  const signature = JSON.stringify([item.path, mode, sections]);
+  const folder = outputFolder();
+  const signature = JSON.stringify([item.path, mode, sections, folder]);
   if (activeJobs.has(signature)) return toast("That export is already running");
   activeJobs.add(signature);
   const label = EDIT_LABELS[mode];
   const count = sections.length ? `${sections.length} section${sections.length === 1 ? "" : "s"}` : "whole video";
-  const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(parentDir(item.path))}`);
+  const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(folder ?? parentDir(item.path))}`);
   toast(`${label.doing} ${count}…`);
-  track(job, editVideo(job.id, item.path, sections, mode).finally(() => activeJobs.delete(signature)), "export");
+  track(job, editVideo(job.id, item.path, sections, mode, folder).finally(() => activeJobs.delete(signature)), "export");
 }
 
 function track(job: Job, work: Promise<Edited>, verb: string) {
   work.then(
     ({ outputs, failures }) => {
       jobs.finish(job, outputs[0]);
-      report(outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`, failures, verb);
+      const done = outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`;
+      report(inView(outputs[0]) ? done : `${done} in ${baseName(parentDir(outputs[0]))}`, failures, verb);
       if (outputs.some(inView)) rescan();
     },
     (error) => failJob(job, error, verb),

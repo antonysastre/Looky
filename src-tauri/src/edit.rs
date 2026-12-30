@@ -1,4 +1,5 @@
 use crate::ffmpeg::{probe, run_ffmpeg, DISK_FULL};
+use crate::files::{reserve_path, saving_in};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
@@ -38,10 +39,19 @@ pub async fn edit_video(
     path: String,
     sections: Vec<Section>,
     mode: Mode,
+    folder: Option<String>,
 ) -> Result<Edited, String> {
     let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
-        edit(job, Path::new(&path), &cache, &sections, mode, progress)
+        let path = Path::new(&path);
+        let folder = folder
+            .as_deref()
+            .map(Path::new)
+            .or(path.parent())
+            .ok_or("Missing folder")?;
+        saving_in(folder, || {
+            edit(job, path, folder, &cache, &sections, mode, progress)
+        })
     })
     .await
 }
@@ -49,6 +59,7 @@ pub async fn edit_video(
 fn edit(
     job: &Job,
     path: &Path,
+    folder: &Path,
     cache: &Path,
     sections: &[Section],
     mode: Mode,
@@ -85,7 +96,6 @@ fn edit(
         _ => vec![spans],
     };
     let ext = clip.output_ext();
-    let folder = path.parent().ok_or("Missing folder")?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let mut outputs: Vec<Output> = Vec::new();
     for i in 0..outputs_spans.len() {
@@ -95,7 +105,7 @@ fn edit(
             Mode::Clips => format!("clip_{stem} {}", i + 1),
             Mode::Slowmo => format!("slowmo_{stem}"),
         };
-        match crate::files::reserve_path(folder, &name, ext) {
+        match reserve_path(folder, &name, ext) {
             Ok(target) => {
                 let output = Output::new(target, cache);
                 job.claim(output.target().to_path_buf());

@@ -1,4 +1,5 @@
 use crate::ffmpeg::{concat_filter, probe, run_ffmpeg, Clip, Part};
+use crate::files::{reserve_path, saving_in};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
@@ -13,10 +14,16 @@ pub async fn stitch_videos(
     running: State<'_, Arc<Running>>,
     id: u32,
     paths: Vec<String>,
+    folder: Option<String>,
 ) -> Result<String, String> {
     let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
-        stitch(job, &paths, &cache, progress)
+        let folder = folder
+            .as_deref()
+            .map(Path::new)
+            .or_else(|| Path::new(paths.first()?).parent())
+            .ok_or("Missing folder")?;
+        saving_in(folder, || stitch(job, &paths, folder, &cache, progress))
     })
     .await
 }
@@ -24,6 +31,7 @@ pub async fn stitch_videos(
 fn stitch(
     job: &Job,
     paths: &[String],
+    folder: &Path,
     cache: &Path,
     on_progress: &(dyn Fn(f64) + Sync),
 ) -> Result<String, String> {
@@ -43,10 +51,9 @@ fn stitch(
     }
     let key = &clips[0];
     let ext = key.output_ext();
-    let folder = key.path.parent().ok_or("Missing folder")?;
     let stem = key.path.file_stem().unwrap_or_default().to_string_lossy();
-    let target = crate::files::reserve_path(folder, &format!("{stem} stitched"), ext)
-        .map_err(|e| e.to_string())?;
+    let target =
+        reserve_path(folder, &format!("{stem} stitched"), ext).map_err(|e| e.to_string())?;
     let output = Output::new(target, cache);
     job.claim(output.target().to_path_buf());
     job.claim(output.render().to_path_buf());

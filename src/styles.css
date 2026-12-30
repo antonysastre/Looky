@@ -1334,11 +1334,15 @@ body.selecting .grid-canvas {
   font-variant-numeric: tabular-nums;
 }
 
+.slots li {
+  position: relative;
+}
+
 .slots input {
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 28px 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-m);
   background: var(--field);
@@ -1357,6 +1361,36 @@ body.selecting .grid-canvas {
 
 .slots li:has(input:placeholder-shown) kbd {
   color: var(--muted);
+}
+
+.slot-output {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.slot-output svg {
+  width: 15px;
+  height: 15px;
+}
+
+.slots li:hover .slot-output,
+.slots li:focus-within .slot-output {
+  opacity: 0.85;
+}
+
+.slots .slot-output[aria-pressed="true"] {
+  color: var(--kodak);
+  opacity: 1;
+}
+
+.slots li:has(input:placeholder-shown) .slot-output {
+  display: none;
 }
 
 .slots li.hit kbd {

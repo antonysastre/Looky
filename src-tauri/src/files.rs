@@ -61,12 +61,7 @@ fn relocate(source: &Path, folder: &Path) -> std::io::Result<Moved> {
             created: None,
         });
     }
-    let created = folder
-        .ancestors()
-        .take_while(|dir| !dir.exists())
-        .last()
-        .map(|dir| dir.to_string_lossy().into_owned());
-    std::fs::create_dir_all(folder)?;
+    let created = first_missing(folder).map(|dir| dir.to_string_lossy().into_owned());
     let stem = source.file_stem().unwrap_or_default().to_string_lossy();
     let ext = source
         .extension()
@@ -109,18 +104,31 @@ fn restore(from: &Path, to: &Path, created: Option<&Path>) -> Result<(), String>
     } else {
         claim(from, to).map_err(|e| e.to_string())?;
     }
-    if let Some(top) = created {
-        for dir in from
-            .ancestors()
-            .skip(1)
-            .take_while(|dir| dir.starts_with(top))
-        {
-            if std::fs::remove_dir(dir).is_err() {
-                break;
-            }
-        }
+    if let (Some(top), Some(parent)) = (created, from.parent()) {
+        remove_empty(parent, top);
     }
     Ok(())
+}
+
+fn first_missing(folder: &Path) -> Option<&Path> {
+    folder.ancestors().take_while(|dir| !dir.exists()).last()
+}
+
+fn remove_empty(folder: &Path, top: &Path) {
+    for dir in folder.ancestors().take_while(|dir| dir.starts_with(top)) {
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+    }
+}
+
+pub fn saving_in<T>(folder: &Path, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let created = first_missing(folder);
+    let result = work();
+    if let (Err(_), Some(top)) = (&result, created) {
+        remove_empty(folder, top);
+    }
+    result
 }
 
 fn claim(source: &Path, target: &Path) -> std::io::Result<()> {
@@ -159,6 +167,7 @@ fn transfer(source: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 pub fn reserve_path(folder: &Path, stem: &str, ext: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
     for path in candidates(folder, stem, ext) {
         match std::fs::File::create_new(&path) {
             Ok(_) => return Ok(path),
@@ -188,6 +197,34 @@ pub fn candidates<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_export_removes_only_the_empty_folders_it_created() {
+        let root = std::env::temp_dir().join(format!("looky-output-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let folder = root.join("Video").join("Edit");
+        let failing = || -> Result<(), String> {
+            let target = reserve_path(&folder, "a", "mp4").unwrap();
+            std::fs::remove_file(target).unwrap();
+            Err("failed".into())
+        };
+
+        let failed = saving_in(&folder, failing);
+        let cleaned = !root.join("Video").exists() && root.exists();
+        let saved = saving_in(&folder, || {
+            reserve_path(&folder, "a", "mp4").map_err(|e| e.to_string())
+        });
+        let kept = saving_in(&folder, failing).is_err() && folder.join("a.mp4").is_file();
+        std::fs::remove_file(folder.join("a.mp4")).unwrap();
+        let existing = saving_in(&folder, failing).is_err() && folder.is_dir();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert!(failed.is_err());
+        assert!(cleaned);
+        assert_eq!(saved, Ok(folder.join("a.mp4")));
+        assert!(kept);
+        assert!(existing);
+    }
 
     #[test]
     fn a_trashed_folder_goes_back_with_its_contents_unless_its_place_is_taken() {
