@@ -33,6 +33,7 @@ import {
 } from "./api";
 import { SLOTS, SortFolders } from "./cull";
 import { Grid, type Section } from "./grid";
+import { Help } from "./help";
 import { icons } from "./icons";
 import { Jobs, type Job } from "./jobs";
 import { ContextMenu } from "./menu";
@@ -143,6 +144,7 @@ const searchInput = $<HTMLInputElement>("search");
 const sortSelect = $<HTMLSelectElement>("sort");
 const sizeInput = $<HTMLInputElement>("size");
 const recursiveButton = $<HTMLButtonElement>("recursive");
+const help = new Help();
 const backButton = $<HTMLButtonElement>("back");
 const history: { folder: string; selected?: string }[] = [];
 
@@ -981,6 +983,7 @@ window.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const target = e.target as HTMLElement;
   const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
+  if (help.handleKey(e, typing)) return;
   if (mod && (e.key === "[" || (e.key === "ArrowLeft" && !typing))) {
     e.preventDefault();
     return goBack();

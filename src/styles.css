@@ -1993,6 +1993,68 @@ body.fullscreen {
   font-variant-numeric: tabular-nums;
 }
 
+.help {
+  width: min(680px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  outline: none;
+  background: #1e1e1e;
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.help::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.help .icon-button {
+  margin-right: -7px;
+}
+
+.help-groups {
+  columns: 2;
+  column-gap: 40px;
+}
+
+.help-groups section {
+  padding-top: 16px;
+  break-inside: avoid;
+}
+
+.help h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.help dl {
+  margin: 0;
+}
+
+.help dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 26px;
+}
+
+.help dd {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+}
+
+.help kbd {
+  min-width: 20px;
+  color: var(--text);
+  text-align: center;
+}
+
 @media (max-width: 980px) {
   .size {
     display: none;
@@ -2021,6 +2083,10 @@ body.fullscreen {
 
   .info {
     width: 100%;
+  }
+
+  .help-groups {
+    columns: 1;
   }
 }
 
