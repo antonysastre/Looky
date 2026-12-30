@@ -26,13 +26,11 @@
       }
     ],
     "security": {
-      "csp": null,
-      "assetProtocol": {
-        "enable": true,
-        "scope": {
-          "allow": ["**"],
-          "requireLiteralLeadingDot": false
-        }
+      "csp": {
+        "default-src": "'self'",
+        "img-src": "'self' data: thumb: preview: media: http://thumb.localhost http://preview.localhost http://media.localhost",
+        "media-src": "'self' media: http://media.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost"
       }
     }
   },
