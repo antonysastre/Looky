@@ -21,6 +21,7 @@ interface Options {
   onOpen: (index: number) => void;
   onFolder: (folder: string) => void;
   onMarks: (paths: string[]) => void;
+  onSelect: () => void;
   onDrag: (paths: string[]) => Drag | null;
   onMenu: (e: MouseEvent, paths: string[]) => void;
 }
@@ -56,9 +57,7 @@ export class Grid {
   ) {
     this.canvas = document.createElement("div");
     this.canvas.className = "grid-canvas";
-    this.canvas.setAttribute("role", "grid");
-    this.canvas.setAttribute("aria-label", "Media");
-    this.canvas.setAttribute("aria-multiselectable", "true");
+    this.canvas.setAttribute("role", "presentation");
     scroller.append(this.canvas);
 
     this.sticky = document.createElement("div");
@@ -190,9 +189,32 @@ export class Grid {
 
   private focus(index: number, scroll: boolean) {
     this.tiles.get(this.selected)?.classList.remove("selected");
+    this.tiles.get(this.selected)?.setAttribute("aria-selected", "false");
     this.selected = index;
     this.tiles.get(index)?.classList.add("selected");
     if (scroll) this.reveal(index);
+    this.describeActive();
+    this.opts.onSelect();
+  }
+
+  private describeActive() {
+    const tile = this.tiles.get(this.selected);
+    if (!tile) return this.scroller.removeAttribute("aria-activedescendant");
+    this.scroller.setAttribute("aria-activedescendant", tile.id);
+    if (!this.marked.length) tile.setAttribute("aria-selected", "true");
+  }
+
+  private identify(tile: HTMLElement, index: number) {
+    tile.id = `tile-${index}`;
+    tile.dataset.index = String(index);
+    tile.setAttribute("aria-label", this.items[index].name);
+    tile.setAttribute("aria-posinset", String(index + 1));
+    tile.setAttribute("aria-setsize", String(this.items.length));
+    tile.setAttribute("aria-selected", String(this.isSelected(index)));
+  }
+
+  private isSelected(index: number) {
+    return this.marked.length ? this.markOrder.has(this.items[index].path) : index === this.selected;
   }
 
   toggleMark(index: number) {
@@ -277,7 +299,7 @@ export class Grid {
   private paintMark(tile: HTMLElement, index: number) {
     const order = this.markOrder.get(this.items[index].path) ?? -1;
     tile.classList.toggle("marked", order >= 0);
-    tile.setAttribute("aria-selected", String(order >= 0));
+    tile.setAttribute("aria-selected", String(this.isSelected(index)));
     let badge = tile.querySelector<HTMLElement>(".mark-badge");
     if (order < 0) return badge?.remove();
     if (!badge) {
@@ -408,6 +430,7 @@ export class Grid {
       }
     });
     this.updateSticky();
+    this.describeActive();
   }
 
   private updateSticky() {
@@ -493,8 +516,7 @@ export class Grid {
     const tile = this.spareTiles.get(item.path);
     if (!tile || tile.dataset.modified !== String(item.modified)) return null;
     this.spareTiles.delete(item.path);
-    tile.dataset.index = String(index);
-    tile.setAttribute("aria-label", item.name);
+    this.identify(tile, index);
     tile.title = item.name;
     tile.classList.toggle("selected", index === this.selected);
     tile.classList.toggle("pending", this.pending.has(item.path));
@@ -527,11 +549,10 @@ export class Grid {
     const tags = nameTags(item);
     tile.className = ["tile", ...tags].join(" ");
     if (tags.includes("slowmo")) tile.insertAdjacentHTML("beforeend", TAG_RING);
-    tile.dataset.index = String(index);
+    this.identify(tile, index);
     tile.dataset.path = item.path;
     tile.dataset.modified = String(item.modified);
-    tile.setAttribute("role", "gridcell");
-    tile.setAttribute("aria-label", item.name);
+    tile.setAttribute("role", "option");
     tile.title = item.name;
     if (index === this.selected) tile.classList.add("selected");
     if (this.pending.has(item.path)) tile.classList.add("pending");

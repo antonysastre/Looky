@@ -138,7 +138,7 @@ export class FolderTree {
     }
   }
 
-  private async create(parent: string) {
+  async create(parent: string) {
     try {
       const folder = await createFolder(parent);
       this.expanded.add(parent);

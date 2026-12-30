@@ -10,6 +10,8 @@ mod raw;
 mod scan;
 mod stitch;
 mod stream;
+#[cfg(target_os = "macos")]
+mod symbols;
 mod thumbs;
 mod video;
 
@@ -142,6 +144,13 @@ pub fn run() {
             let dir = app.path().app_cache_dir()?.join("thumbs");
             app.manage(Thumbs::new(dir));
             Ok(())
+        })
+        .register_uri_scheme_protocol("symbol", |_ctx, request| {
+            let name = request.uri().path().trim_start_matches('/');
+            #[cfg(target_os = "macos")]
+            return symbols::respond(name);
+            #[cfg(not(target_os = "macos"))]
+            return thumb_response(None);
         })
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
             let raw = request.uri().path().trim_start_matches('/');

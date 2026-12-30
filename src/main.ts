@@ -37,9 +37,10 @@ import { Help } from "./help";
 import { icons } from "./icons";
 import { Jobs, type Job } from "./jobs";
 import { ContextMenu } from "./menu";
+import { commands, MenuBar, orInText, outsideText } from "./menubar";
 import { installTooltips } from "./tooltip";
 import { FolderTree } from "./tree";
-import { Viewer } from "./viewer";
+import { BACKGROUNDS, Viewer } from "./viewer";
 
 type Filter = "all" | Kind;
 type Sort = "name" | "newest" | "oldest" | "largest";
@@ -141,28 +142,19 @@ function folderLabel(item: MediaItem) {
 const app = $("app");
 const scroller = $("scroller");
 const searchInput = $<HTMLInputElement>("search");
-const sortSelect = $<HTMLSelectElement>("sort");
 const sizeInput = $<HTMLInputElement>("size");
-const recursiveButton = $<HTMLButtonElement>("recursive");
 const help = new Help();
 const backButton = $<HTMLButtonElement>("back");
 const history: { folder: string; selected?: string }[] = [];
 
 installTooltips();
-$("open").innerHTML = icons.folder;
-recursiveButton.innerHTML = icons.subfolders;
-$("group").innerHTML = icons.group;
 backButton.innerHTML = icons.prev;
 backButton.addEventListener("click", goBack);
 $("search-icon").innerHTML = icons.search;
-$("size-small").innerHTML = icons.small;
-$("size-large").innerHTML = icons.large;
-sortSelect.value = state.sort;
+$("size-small").innerHTML = icons.smaller;
+$("size-large").innerHTML = icons.larger;
+$("sort").innerHTML = icons.sort;
 sizeInput.value = String(state.rowHeight);
-const groupButton = $<HTMLButtonElement>("group");
-recursiveButton.setAttribute("aria-pressed", String(state.recursive));
-groupButton.setAttribute("aria-pressed", String(state.group));
-groupButton.hidden = !state.recursive;
 
 const itemMenu = new ContextMenu<string[]>([
   ["Show in Finder", (paths) => revealItemInDir(paths)],
@@ -170,11 +162,22 @@ const itemMenu = new ContextMenu<string[]>([
   ["Move to Trash", (paths) => queue(() => trash(paths))],
 ]);
 
+const menuBar = new MenuBar({
+  folders: () => prefs.get<string[]>("recent", []),
+  open: (folder) => openRoot(folder),
+  clear: () => {
+    prefs.set("recent", []);
+    renderRecent();
+    menuBar.sync();
+  },
+});
+
 const grid = new Grid(scroller, {
   onOpen: (index) => viewer.open(state.visible, index),
   onMenu: (e, paths) => itemMenu.popup(e, paths),
   onFolder: (folder) => loadFolder(folder),
   onMarks: renderSelection,
+  onSelect: () => menuBar.sync(),
   onDrag: (paths) =>
     paths.length
       ? {
@@ -205,7 +208,7 @@ const viewer = new Viewer(app, $("toolbar"), {
   folderLabel,
   gridLabel: () => baseName(state.folder),
   onFolder: (item) => loadFolder(parentDir(item.path), item.path, false),
-  onSortFolders: () => sortFolders.toggle(),
+  onChange: () => syncPanels(),
   onEdit: startEdit,
   onHint: (text) => toast(text),
 });
@@ -229,11 +232,10 @@ const extractButton = $<HTMLButtonElement>("extract");
 extractButton.addEventListener("click", startExtract);
 
 const sortFoldersButton = $<HTMLButtonElement>("sort-folders-open");
-const viewerSortFoldersButton = document.querySelector<HTMLElement>('.viewer-bar [data-action="sortFolders"]')!;
 sortFoldersButton.innerHTML = icons.sortFolders;
-sortFoldersButton.addEventListener("click", () => sortFolders.toggle());
-const sortFolders = new SortFolders($("sort-folders"), () => renderSelection(), syncSortFolderButtons);
-syncSortFolderButtons(sortFolders.isOpen);
+sortFoldersButton.addEventListener("click", toggleSortFolders);
+const sortFolders = new SortFolders($("sort-folders"), () => renderSelection(), () => syncPanels());
+syncPanels();
 
 const jobs = new Jobs(
   $<HTMLButtonElement>("jobs"),
@@ -247,7 +249,7 @@ const jobs = new Jobs(
     cancelJob(job.id);
   },
 );
-$("jobs").insertAdjacentHTML("afterbegin", icons.jobs);
+$("jobs-ring").insertAdjacentHTML("afterbegin", icons.check);
 const stitchRun = $<HTMLButtonElement>("stitch-run");
 stitchRun.addEventListener("click", startStitch);
 $("selection-clear").addEventListener("click", () => grid.clearMarks());
@@ -268,13 +270,25 @@ function setSidebar(open: boolean) {
   prefs.set("sidebar", open);
   sidebarButton.setAttribute("aria-pressed", String(open));
   sidebarButton.dataset.tip = open ? "Hide folders" : "Show folders";
+  sidebarButton.dataset.key = "⌥⌘S";
+  menuBar.sync();
 }
 
-function syncSortFolderButtons(open: boolean) {
-  for (const button of [sortFoldersButton, viewerSortFoldersButton]) {
-    button.dataset.tip = open ? "Hide sort folders" : "Show sort folders";
-    button.setAttribute("aria-pressed", String(open));
-  }
+function sortFoldersShown() {
+  return sortFolders.isOpen && !viewer.infoOpen;
+}
+
+function toggleSortFolders() {
+  const open = !sortFoldersShown();
+  if (viewer.infoOpen) viewer.toggleInfo();
+  sortFolders.toggle(open);
+}
+
+function syncPanels() {
+  const open = sortFoldersShown();
+  sortFoldersButton.dataset.tip = open ? "Hide sort folders" : "Show sort folders";
+  sortFoldersButton.setAttribute("aria-pressed", String(open));
+  menuBar.sync();
 }
 
 function countLabel(items: MediaItem[]) {
@@ -317,6 +331,7 @@ function refresh(keepPath?: string, keepScroll = false) {
     extractButton.setAttribute("aria-label", extractLabel);
   }
   state.sections = sections;
+  menuBar.sync();
 
   const selected = selectedPath ? state.visible.findIndex((i) => i.path === selectedPath) : -1;
   grid.setItems(state.visible, selected, sections, keepScroll);
@@ -348,7 +363,8 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     history.push({ folder: state.folder, selected });
   }
   const keep = focusPath ?? (folder === state.folder ? selected : undefined);
-  backButton.hidden = !history.length;
+  backButton.hidden = false;
+  backButton.disabled = !history.length;
   backButton.dataset.tip = history.length ? `Back to ${baseName(history[history.length - 1].folder)}` : "";
   if (viewer.isOpen) viewer.close();
   const loadId = ++state.loadId;
@@ -357,6 +373,7 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
   $("empty").hidden = true;
   $("controls").hidden = false;
   sidebarButton.hidden = false;
+  sortFoldersButton.hidden = false;
   $("folder-name").textContent = baseName(folder);
   $("folder-name").dataset.tip = folder;
   $("folder-count").textContent = "Reading folder…";
@@ -664,6 +681,7 @@ function sortHint() {
 
 function renderSelection() {
   const items = markedItems();
+  menuBar.sync();
   const bar = $("selection-bar");
   bar.hidden = !items.length;
   document.body.classList.toggle("selecting", items.length > 0);
@@ -830,7 +848,7 @@ function settle(changes: Map<string, MediaItem | null>) {
 function setFilter(filter: Filter) {
   state.filter = filter;
   document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((b) => {
-    b.setAttribute("aria-checked", String(b.dataset.filter === filter));
+    b.setAttribute("aria-pressed", String(b.dataset.filter === filter));
   });
   refresh();
 }
@@ -838,15 +856,19 @@ function setFilter(filter: Filter) {
 function setRecursive(recursive: boolean) {
   state.recursive = recursive;
   prefs.set("recursive", recursive);
-  recursiveButton.setAttribute("aria-pressed", String(recursive));
-  groupButton.hidden = !recursive;
+  menuBar.sync();
   if (state.folder) loadFolder(state.folder);
 }
 
 function setGroup(group: boolean) {
   state.group = group;
   prefs.set("group", group);
-  groupButton.setAttribute("aria-pressed", String(group));
+  refresh();
+}
+
+function setSort(sort: Sort) {
+  state.sort = sort;
+  prefs.set("sort", sort);
   refresh();
 }
 
@@ -868,6 +890,7 @@ function setRowHeight(height: number) {
 function rememberRecent(folder: string) {
   const recent = [folder, ...prefs.get<string[]>("recent", []).filter((f) => f !== folder)].slice(0, 6);
   prefs.set("recent", recent);
+  menuBar.sync();
 }
 
 function renderRecent() {
@@ -963,21 +986,18 @@ function startWork(paths: string[]) {
   return () => grid.setPending(paths, false);
 }
 
-$("open").addEventListener("click", chooseFolder);
 $("open-empty").addEventListener("click", chooseFolder);
-recursiveButton.addEventListener("click", () => setRecursive(!state.recursive));
-groupButton.addEventListener("click", () => setGroup(!state.group));
-sortSelect.addEventListener("change", () => {
-  state.sort = sortSelect.value as Sort;
-  prefs.set("sort", state.sort);
-  refresh();
-  scroller.focus({ preventScroll: true });
-});
+$("sort").addEventListener("click", () => menuBar.popup($("sort")));
 sizeInput.addEventListener("input", () => setRowHeight(Number(sizeInput.value)));
 sizeInput.addEventListener("pointerup", () => scroller.focus({ preventScroll: true }));
 document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((b) => {
   b.addEventListener("click", () => setFilter(b.dataset.filter as Filter));
 });
+
+function focusSearch() {
+  searchInput.focus();
+  searchInput.select();
+}
 
 let searchTimer = 0;
 searchInput.addEventListener("input", () => {
@@ -1030,9 +1050,7 @@ window.addEventListener("keydown", (e) => {
 
   if (mod && keyOf(e) === "f") {
     e.preventDefault();
-    searchInput.focus();
-    searchInput.select();
-    return;
+    return focusSearch();
   }
   if (typing) {
     if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowDown") {
@@ -1093,6 +1111,171 @@ getCurrentWebview().onDragDropEvent((event) => {
   if (type === "drop" && event.payload.paths.length) openPath(event.payload.paths[0]);
 });
 
+function zoom(direction: 1 | -1) {
+  if (viewer.isOpen) viewer.zoomBy(direction > 0 ? 1.25 : 0.8);
+  else setRowHeight(state.rowHeight + direction * 40);
+}
+
+function stitchable() {
+  const items = markedItems();
+  return !viewer.isOpen && items.length > 1 && items.every((i) => i.kind === "video");
+}
+
+async function installMenus() {
+  const hasFolder = () => Boolean(state.folder);
+  const hasTargets = () => targets().length > 0;
+  const inGrid = () => hasFolder() && !viewer.isOpen;
+  const inViewer = () => viewer.isOpen;
+  const sortBy = (text: string, sort: Sort) => ({
+    text,
+    run: () => setSort(sort),
+    enabled: inGrid,
+    checked: () => state.sort === sort,
+  });
+  const show = (text: string, filter: Filter) => ({
+    text,
+    run: () => setFilter(filter),
+    enabled: inGrid,
+    checked: () => state.filter === filter,
+  });
+  const c = commands({
+    open: { text: "Open…", keys: "Cmd+O", run: chooseFolder },
+    newFolder: {
+      text: "New Folder",
+      keys: "Shift+Cmd+N",
+      run: () => {
+        setSidebar(true);
+        tree.create(state.folder);
+      },
+      enabled: inGrid,
+    },
+    reveal: { text: "Show in Finder", keys: "Alt+Cmd+R", run: () => revealItemInDir(targets()), enabled: hasTargets },
+    extract: { text: "Extract JPEGs", run: startExtract, enabled: () => inGrid() && !extractButton.hidden },
+    stitch: { text: "Stitch Videos", keys: "Cmd+J", run: startStitch, enabled: stitchable },
+    trash: { text: "Move to Trash", keys: "Cmd+Backspace", run: outsideText(trashTargets), enabled: hasTargets },
+    undo: { text: "Undo", keys: "Cmd+Z", run: orInText("undo", undo) },
+    selectAll: { text: "Select All", keys: "Cmd+A", run: orInText("selectAll", () => inGrid() && grid.selectAll()) },
+    filter: { text: "Filter", keys: "Cmd+F", run: focusSearch, enabled: inGrid },
+    byName: sortBy("Name", "name"),
+    byNewest: sortBy("Newest First", "newest"),
+    byOldest: sortBy("Oldest First", "oldest"),
+    byLargest: sortBy("Largest First", "largest"),
+    recursive: {
+      text: "Include Subfolders",
+      run: () => setRecursive(!state.recursive),
+      enabled: inGrid,
+      checked: () => state.recursive,
+    },
+    group: {
+      text: "Group by Folder",
+      run: () => setGroup(!state.group),
+      enabled: () => inGrid() && state.recursive,
+      checked: () => state.group,
+    },
+    zoomIn: { text: "Zoom In", keys: "Cmd+NumpadAdd", run: () => zoom(1), enabled: hasFolder },
+    zoomOut: { text: "Zoom Out", keys: "Cmd+-", run: () => zoom(-1), enabled: hasFolder },
+    folders: {
+      text: "Folders",
+      keys: "Alt+Cmd+S",
+      run: () => setSidebar(sidebar.hidden === true),
+      enabled: hasFolder,
+      checked: () => !sidebar.hidden,
+    },
+    sortFolders: { text: "Sort Folders", run: toggleSortFolders, enabled: hasFolder, checked: sortFoldersShown },
+    info: {
+      text: "Info",
+      keys: "Cmd+I",
+      run: () => viewer.toggleInfo(),
+      enabled: inViewer,
+      checked: () => viewer.infoOpen,
+    },
+    slideshow: {
+      text: "Slideshow",
+      run: () => viewer.toggleSlideshow(),
+      enabled: inViewer,
+      checked: () => viewer.playing,
+    },
+    back: { text: "Back", keys: "Cmd+Left", run: outsideText(goBack), enabled: () => history.length > 0 },
+    parent: { text: "Enclosing Folder", keys: "Cmd+Up", run: outsideText(goUp), enabled: hasFolder },
+    shortcuts: { text: "Shortcuts", run: () => help.open() },
+  });
+  const backdrops = BACKGROUNDS.map((name, i) => ({
+    text: name[0].toUpperCase() + name.slice(1),
+    run: () => viewer.setBackdrop(i),
+    checked: () => viewer.backdrop === i,
+  }));
+  const sorts = [c.byName, c.byNewest, c.byOldest, c.byLargest];
+
+  const windowMenu = await menuBar.submenu("Window", [
+    { item: "Minimize" },
+    { item: "Maximize", text: "Zoom" },
+    null,
+    { item: "BringAllToFront" },
+  ]);
+  const helpMenu = await menuBar.submenu("Help", [c.shortcuts]);
+  const menus = [
+    await menuBar.submenu("Looky", [
+      { item: { About: { name: "Looky" } }, text: "About Looky" },
+      null,
+      { item: "Services" },
+      null,
+      { item: "Hide", text: "Hide Looky" },
+      { item: "HideOthers" },
+      { item: "ShowAll" },
+      null,
+      { item: "Quit", text: "Quit Looky" },
+    ]),
+    await menuBar.submenu("File", [
+      c.open,
+      await menuBar.recentSubmenu(),
+      c.newFolder,
+      null,
+      c.reveal,
+      c.extract,
+      c.stitch,
+      null,
+      c.trash,
+      null,
+      { item: "CloseWindow" },
+    ]),
+    await menuBar.submenu("Edit", [
+      c.undo,
+      { item: "Redo" },
+      null,
+      { item: "Cut" },
+      { item: "Copy" },
+      { item: "Paste" },
+      c.selectAll,
+      null,
+      c.filter,
+    ]),
+    await menuBar.submenu("View", [
+      await menuBar.submenu("Show", [show("All", "all"), show("Photos", "image"), show("Videos", "video")]),
+      await menuBar.submenu("Sort By", sorts),
+      c.recursive,
+      c.group,
+      null,
+      c.zoomIn,
+      c.zoomOut,
+      null,
+      c.folders,
+      c.sortFolders,
+      c.info,
+      null,
+      await menuBar.submenu("Backdrop", backdrops),
+      c.slideshow,
+      null,
+      { item: "Fullscreen" },
+    ]),
+    await menuBar.submenu("Go", [c.back, c.parent]),
+    windowMenu,
+    helpMenu,
+  ];
+  await menuBar.install(menus, [...sorts, null, c.recursive, c.group]);
+  await windowMenu.setAsWindowsMenuForNSApp();
+  await helpMenu.setAsHelpMenuForNSApp();
+}
+
 async function syncFullscreen() {
   document.body.classList.toggle("fullscreen", await getCurrentWindow().isFullscreen());
 }
@@ -1106,6 +1289,7 @@ function consumeOpenPath() {
 }
 
 listen("open-path", consumeOpenPath);
+installMenus();
 renderRecent();
 syncFullscreen();
 consumeOpenPath();
