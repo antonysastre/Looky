@@ -147,7 +147,21 @@ export const collator = new Intl.Collator(undefined, { numeric: true, sensitivit
 export function keyOf(e: KeyboardEvent) {
   if (/^[a-zA-Z]$/.test(e.key)) return e.key.toLowerCase();
   if (e.key.length === 1 && /^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+  if (e.code === "Quote") return e.code;
   return e.key;
+}
+
+const HOME_ARROWS: Record<string, string> = {
+  e: "ArrowUp",
+  s: "ArrowLeft",
+  d: "ArrowDown",
+  f: "ArrowRight",
+};
+
+export function moveKeyOf(e: KeyboardEvent) {
+  const key = keyOf(e);
+  if (e.metaKey || e.ctrlKey || e.altKey) return key;
+  return HOME_ARROWS[key] ?? key;
 }
 
 export function normalizePath(path: string) {

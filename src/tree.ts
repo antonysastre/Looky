@@ -5,7 +5,7 @@ import {
   collator,
   createFolder,
   listFolders,
-  keyOf,
+  moveKeyOf,
   parentDir,
   rebase,
   renameFolder,
@@ -279,7 +279,7 @@ export class FolderTree {
     const index = this.rows.findIndex((row) => row.path === this.active);
     const row = this.rows[index];
     if (!row) return;
-    const key = keyOf(e);
+    const key = moveKeyOf(e);
     const open = row.hasFolders && this.expanded.has(row.path);
     if (key === "ArrowDown") this.activate(this.rows[index + 1]);
     else if (key === "ArrowUp") this.activate(this.rows[index - 1]);

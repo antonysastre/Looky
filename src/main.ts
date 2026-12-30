@@ -9,6 +9,7 @@ import {
   isDir,
   isWithin,
   keyOf,
+  moveKeyOf,
   moveBack,
   moveToFolder,
   moveToTrash,
@@ -698,7 +699,7 @@ const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: stri
   keep: { title: "edit", detail: "merged", doing: "Merging" },
   remove: { title: "cut", detail: "removed", doing: "Cutting" },
   clips: { title: "clips", detail: "as clips", doing: "Saving" },
-  slowmo: { title: "slow-mo", detail: "slowed", doing: "Slowing" },
+  slowmo: { title: "slowmo", detail: "slowed", doing: "Slowing" },
 };
 
 const activeJobs = new Set<string>();
@@ -978,7 +979,9 @@ searchInput.addEventListener("input", () => {
 
 window.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key === "[") {
+  const target = e.target as HTMLElement;
+  const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
+  if (mod && (e.key === "[" || (e.key === "ArrowLeft" && !typing))) {
     e.preventDefault();
     return goBack();
   }
@@ -994,10 +997,8 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return chooseFolder();
   }
-  const target = e.target as HTMLElement;
   if ((e.key === "Enter" || e.key === " ") && target instanceof HTMLButtonElement) return;
   if (target instanceof HTMLInputElement && target.type === "range") return;
-  const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
   if (mod && !e.shiftKey && keyOf(e) === "z" && !typing) {
     e.preventDefault();
     if (!e.repeat) undo();
@@ -1037,7 +1038,8 @@ window.addEventListener("keydown", (e) => {
     ArrowUp: "up",
     ArrowDown: "down",
   };
-  if (moves[e.key]) grid.move(moves[e.key], e.shiftKey);
+  const move = moves[moveKeyOf(e)];
+  if (move) grid.move(move, e.shiftKey);
   else if ((e.key === "Enter" || e.key === " ") && grid.selected >= 0) viewer.open(state.visible, grid.selected);
   else if (e.key === "PageDown") grid.page(1);
   else if (e.key === "PageUp") grid.page(-1);

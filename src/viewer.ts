@@ -1,11 +1,10 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   fpsLabel,
   imageUrl,
   nameTags,
   TAG_RING,
-  keyOf,
+  moveKeyOf,
   mediaUrl,
   formatBytes,
   formatDate,
@@ -17,12 +16,13 @@ import {
   type Section,
 } from "./api";
 import { icons } from "./icons";
-import { Trimmer } from "./trim";
+import { SKIP_SECONDS, Trimmer } from "./trim";
 
 const BACKGROUNDS = ["black", "graphite", "grey"] as const;
 const SLIDE_MS = 4000;
 const IDLE_MS = 2200;
 const MAX_SCALE = 16;
+const EXPORT_KEYS: Record<string, EditMode> = { z: "slowmo", x: "remove", c: "clips", v: "keep" };
 
 interface Options {
   onIndexChange: (index: number) => void;
@@ -73,7 +73,6 @@ export class Viewer {
   private wheelLock = 0;
   private wheelAccum = 0;
   private token = 0;
-  private enteredFullscreen = false;
   private previousFocus: Element | null = null;
   isOpen = false;
 
@@ -106,11 +105,11 @@ export class Viewer {
           </div>
           <span class="viewer-zoom" aria-live="polite"></span>
           <button class="icon-button" data-action="background" aria-label="Change backdrop" data-tip="Change backdrop" data-key="B">${icons.background}</button>
-          <button class="icon-button" data-action="slideshow" aria-label="Play slideshow" aria-pressed="false" data-tip="Play slideshow" data-key="S">${icons.slideshow}</button>
+          <button class="icon-button" data-action="slideshow" aria-label="Play slideshow" aria-pressed="false" data-tip="Play slideshow" data-key="P">${icons.slideshow}</button>
           <button class="icon-button" data-action="sortFolders" aria-label="Sort folders" data-tip="Sort folders">${icons.sortFolders}</button>
           <button class="icon-button" data-action="reveal" aria-label="Show in Finder" data-tip="Show in Finder">${icons.reveal}</button>
-          <button class="icon-button" data-action="trash" aria-label="Move to Trash" data-tip="Move to Trash" data-key="⌘⌫">${icons.trash}</button>
-          <button class="icon-button" data-action="info" aria-label="Show info" aria-pressed="false" data-tip="Info" data-key="I">${icons.info}</button>
+          <button class="icon-button" data-action="trash" aria-label="Trash" data-tip="Trash" data-key="⌘⌫">${icons.trash}</button>
+          <button class="icon-button" data-action="info" aria-label="Show info" aria-pressed="false" data-tip="Info" data-key="⌘I">${icons.info}</button>
       </div>`,
     );
     this.root = host.querySelector(".viewer")!;
@@ -129,7 +128,6 @@ export class Viewer {
     this.trimmer = new Trimmer(this.root.querySelector(".editbar")!, {
       onRun: (item, sections, mode) => this.opts.onEdit(item, sections, mode),
       onHint: (text) => this.opts.onHint(text),
-      onModeChange: () => this.syncInfoKey(),
     });
     this.bind();
   }
@@ -162,13 +160,8 @@ export class Viewer {
     this.root.classList.remove("loading");
     this.bar.hidden = true;
     this.trimmer.detach();
-    this.trimmer.setEditing(false);
     this.frame.replaceChildren();
     document.body.classList.remove("viewing");
-    if (this.enteredFullscreen) {
-      this.enteredFullscreen = false;
-      getCurrentWindow().setFullscreen(false);
-    }
     (this.previousFocus as HTMLElement | null)?.focus?.({ preventScroll: true });
     this.opts.onClose(this.index);
   }
@@ -176,12 +169,13 @@ export class Viewer {
   handleKey(e: KeyboardEvent) {
     const video = this.frame.querySelector("video");
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !["=", "+", "-", "0", "1", "Backspace", "Delete"].includes(e.key)) return;
-    if (video && this.trimmer.editing && this.handleEditKey(keyOf(e))) {
+    const key = moveKeyOf(e);
+    if (mod && !["=", "+", "-", "0", "1", "Backspace", "Delete", "i"].includes(key)) return;
+    if (video && !mod && this.handleVideoKey(key, e)) {
       e.preventDefault();
       return;
     }
-    switch (keyOf(e)) {
+    switch (key) {
       case "Escape":
         if (!this.info.hidden) this.toggleInfo();
         else this.close();
@@ -203,43 +197,20 @@ export class Viewer {
         this.show(this.items.length - 1);
         break;
       case " ":
-        if (video) this.trimmer.toggle();
-        else this.go(e.shiftKey ? -1 : 1);
-        break;
-      case "k":
-        if (!video) return;
-        this.trimmer.toggle();
-        break;
-      case "j":
-        if (!video) return;
-        this.trimmer.skip(-5);
-        break;
-      case "l":
-        if (!video) return;
-        this.trimmer.skip(5);
-        break;
-      case "m":
-        if (!video) return;
-        this.trimmer.toggleMute();
-        break;
-      case "e":
-        if (!video) return;
-        this.trimmer.setEditing(!this.trimmer.editing);
+        this.go(e.shiftKey ? -1 : 1);
         break;
       case "Enter":
         this.close();
         break;
       case "i":
+        if (!mod) return;
         this.toggleInfo();
         break;
       case "b":
         this.cycleBackground();
         break;
-      case "s":
+      case "p":
         this.toggleSlideshow();
-        break;
-      case "f":
-        this.toggleFullscreen();
         break;
       case "=":
       case "+":
@@ -256,8 +227,8 @@ export class Viewer {
         break;
       case "Backspace":
       case "Delete":
-        if (mod || e.key === "Delete") this.trash();
-        else return;
+        if (!mod && e.key === "Backspace") return;
+        if (!e.repeat) this.trash();
         break;
       default:
         return;
@@ -265,30 +236,50 @@ export class Viewer {
     e.preventDefault();
   }
 
-  private handleEditKey(key: string) {
+  private handleVideoKey(key: string, e: KeyboardEvent) {
+    const mode = EXPORT_KEYS[key];
+    if (mode) {
+      if (!e.repeat) this.trimmer.run(mode);
+      return true;
+    }
     switch (key) {
-      case "ArrowLeft":
+      case " ":
+      case "k":
+        this.trimmer.toggle();
+        return true;
+      case "j":
+        this.trimmer.skip(-SKIP_SECONDS);
+        return true;
+      case "l":
+        this.trimmer.skip(SKIP_SECONDS);
+        return true;
+      case "h":
         this.trimmer.stepSpeed(-1);
         return true;
-      case "ArrowRight":
+      case "Quote":
         this.trimmer.stepSpeed(1);
+        return true;
+      case ",":
+        this.trimmer.stepFrame(-1);
+        return true;
+      case ".":
+        this.trimmer.stepFrame(1);
         return true;
       case "i":
         this.trimmer.markIn();
         return true;
       case "o":
-        this.trimmer.markOut();
+        if (!e.repeat) this.trimmer.markOut();
         return true;
-      case "s":
-        this.trimmer.saveClips();
+      case "u":
+        if (e.shiftKey) this.trimmer.clear();
+        else this.trimmer.dropMark();
+        return true;
+      case "m":
+        this.trimmer.toggleMute();
         return true;
     }
     return false;
-  }
-
-  private syncInfoKey() {
-    const editingVideo = this.items[this.index]?.kind === "video" && this.trimmer.editing;
-    this.infoButton.dataset.key = editingVideo ? "" : "I";
   }
 
   private bind() {
@@ -365,7 +356,6 @@ export class Viewer {
     this.root.classList.toggle("at-start", index === 0);
     this.root.classList.toggle("at-end", index === this.items.length - 1);
     this.root.classList.toggle("showing-video", item.kind === "video");
-    this.syncInfoKey();
     this.trimmer.detach();
     this.opts.onIndexChange(index);
 
@@ -684,13 +674,6 @@ export class Viewer {
     const label = playing ? "Pause slideshow" : "Play slideshow";
     this.slideButton.setAttribute("aria-label", label);
     this.slideButton.dataset.tip = label;
-  }
-
-  private async toggleFullscreen() {
-    const win = getCurrentWindow();
-    const next = !(await win.isFullscreen());
-    await win.setFullscreen(next);
-    this.enteredFullscreen = next;
   }
 
   private async trash() {

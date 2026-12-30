@@ -1820,7 +1820,7 @@ body.fullscreen {
 }
 
 .viewer {
-  --edit-h: 92px;
+  --edit-h: 100px;
 }
 
 .showing-video .stage {
@@ -1849,6 +1849,10 @@ body.fullscreen {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.edit-row:last-child {
+  min-height: 36px;
 }
 
 .editbar .icon-button {
@@ -1933,34 +1937,6 @@ body.fullscreen {
   background: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
   pointer-events: none;
-}
-
-.edit-hint {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-
-.editbar .secondary {
-  flex: none;
-  height: 28px;
-  padding: 0 12px;
-}
-
-.editbar .edit-mode[aria-pressed="true"] {
-  color: var(--kodak);
-  background: rgba(247, 181, 0, 0.14);
-}
-
-.editbar .secondary:disabled {
-  opacity: 0.4;
-  background: var(--surround-raised);
 }
 
 .idle .nav,
