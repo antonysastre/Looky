@@ -9,6 +9,7 @@ const OVERSCAN = 800;
 const HEADER_HEIGHT = 48;
 const STICKY_HEIGHT = 36;
 const GLIDE_MS = 200;
+const LOADS = Math.max(2, navigator.hardwareConcurrency || 4);
 
 export interface Section extends Span {
   key: string;
@@ -35,6 +36,7 @@ export class Grid {
   private headers = new Map<number, HTMLElement>();
   private spareTiles = new Map<string, HTMLElement>();
   private spareHeaders = new Map<string, HTMLElement>();
+  private loading = new Set<HTMLImageElement>();
   private glideTimer = 0;
   private indexOf = new Map<string, number>();
   private markOrder = new Map<string, number>();
@@ -431,6 +433,24 @@ export class Grid {
     });
     this.updateSticky();
     this.describeActive();
+    this.load();
+  }
+
+  private load() {
+    if (this.loading.size >= LOADS) return;
+    const top = this.scroller.scrollTop;
+    const bottom = top + this.viewHeight();
+    const waiting: { index: number; img: HTMLImageElement; away: number }[] = [];
+    for (const [index, tile] of this.tiles) {
+      const img = tile.querySelector<HTMLImageElement>("img:not([src])");
+      const row = this.layout.rows[this.rowOf[index]];
+      if (img && row) waiting.push({ index, img, away: Math.max(0, top - row.top - row.height, row.top - bottom) });
+    }
+    waiting.sort((a, b) => a.away - b.away || a.index - b.index);
+    for (const { index, img } of waiting.slice(0, LOADS - this.loading.size)) {
+      this.loading.add(img);
+      img.src = thumbUrl(this.items[index]);
+    }
   }
 
   private updateSticky() {
@@ -564,9 +584,13 @@ export class Grid {
     img.draggable = false;
     img.alt = "";
     img.onerror = () => this.fallback(tile, item);
+    const settle = () => {
+      if (this.loading.delete(img)) this.load();
+    };
+    img.addEventListener("load", settle);
+    img.addEventListener("error", settle);
     tile.append(img);
     this.watchShape(tile, item);
-    img.src = thumbUrl(item);
 
     if (item.kind === "video") {
       const badge = document.createElement("span");
