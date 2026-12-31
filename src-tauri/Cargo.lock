@@ -2151,6 +2151,7 @@ dependencies = [
  "imagesize",
  "jpeg-decoder",
  "kamadak-exif",
+ "libc",
  "notify",
  "objc2",
  "objc2-app-kit",

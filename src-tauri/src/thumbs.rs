@@ -66,6 +66,53 @@ impl Drop for Scratch {
     }
 }
 
+fn clear_stale(scratch: &Path) {
+    let own = std::process::id();
+    let Ok(entries) = std::fs::read_dir(scratch) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let owner = entry
+            .file_name()
+            .to_string_lossy()
+            .split('-')
+            .next()
+            .and_then(|pid| pid.parse::<u32>().ok());
+        if owner.is_none_or(|pid| pid == own || !is_running(pid)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_running(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    let signalled = unsafe { libc::kill(pid, 0) } == 0;
+    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn is_running(_pid: u32) -> bool {
+    false
+}
+
+pub(crate) fn store(cached: &Path, bytes: &[u8]) {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut name = cached.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = cached.with_file_name(name);
+    let stored = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, cached));
+    if stored.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 pub(crate) fn with_local<T>(
     path: &Path,
     cache: &Path,
@@ -93,7 +140,7 @@ pub struct Thumb {
 
 impl Thumbs {
     pub fn new(dir: PathBuf) -> Self {
-        let _ = std::fs::remove_dir_all(dir.join(SCRATCH));
+        clear_stale(&dir.join(SCRATCH));
         let _ = std::fs::create_dir_all(&dir);
         let sweep_dir = dir.clone();
         std::thread::spawn(move || sweep(&sweep_dir));
@@ -246,10 +293,7 @@ fn load_or_render(dir: &Path, path: &Path) -> Option<Thumb> {
         Kind::Video => render_video(path, dir),
     }?;
 
-    let tmp = dir.join(format!("{key}.tmp"));
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &cached);
-    }
+    store(&cached, &bytes);
     Some(Thumb {
         mime: mime_of(&bytes),
         bytes,
@@ -504,6 +548,45 @@ fn system_thumbnail(_path: &Path, _dir: &Path) -> Option<Vec<u8>> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_clears_only_scratch_left_by_copies_that_are_gone() {
+        let scratch = std::env::temp_dir().join(format!("looky-scratch-{}", std::process::id()));
+        let mut gone = Command::new("/usr/bin/true").spawn().unwrap();
+        gone.wait().unwrap();
+        let folders = [
+            format!("{}-0", gone.id()),
+            format!("{}-0", std::process::id()),
+            format!("{}-0", std::os::unix::process::parent_id()),
+        ];
+        for folder in &folders {
+            std::fs::create_dir_all(scratch.join(folder)).unwrap();
+        }
+
+        clear_stale(&scratch);
+
+        let left: Vec<bool> = folders.iter().map(|f| scratch.join(f).exists()).collect();
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert_eq!(left, [false, false, true]);
+    }
+
+    #[test]
+    fn a_cached_file_appears_whole_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("looky-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        store(&dir.join("key"), b"first");
+        store(&dir.join("key"), b"second");
+
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        let bytes = std::fs::read(dir.join("key")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(names, ["key"]);
+        assert_eq!(bytes, b"second");
+    }
 
     #[test]
     fn a_stalled_helper_is_stopped_at_its_limit() {

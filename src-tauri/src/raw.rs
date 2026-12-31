@@ -361,10 +361,7 @@ fn base_jpeg(path: &Path, cache: &Path, key: &str, job: Option<&Job>) -> Option<
             if job.is_some() {
                 return;
             }
-            let tmp = cache.join(format!("{key}.full.tmp"));
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &cached);
-            }
+            crate::thumbs::store(&cached, bytes);
         }),
     };
     if let Some(bytes) = rendered {
