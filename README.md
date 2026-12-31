@@ -16,7 +16,7 @@ Open a folder or file directly: `looky ~/Pictures/Trip`.
 
 ## Keys
 
-E S D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; sorting, subfolders and grouping are also under the ⇅ button.
+E A D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; sorting, subfolders and grouping are also under the ⇅ button.
 
 | Anywhere  |                         |
 | --------- | ----------------------- |

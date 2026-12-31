@@ -6,7 +6,7 @@ const GROUPS: [title: string, rows: Row[]][] = [
   [
     "Anywhere",
     [
-      ["Move", "E", "S", "D", "F"],
+      ["Move", "E", "A", "D", "F"],
       ["Open folder", "⌘O"],
       ["Previous folder", "⌘←"],
       ["Parent folder", "⌘↑"],

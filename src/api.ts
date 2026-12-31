@@ -153,7 +153,7 @@ export function keyOf(e: KeyboardEvent) {
 
 const HOME_ARROWS: Record<string, string> = {
   e: "ArrowUp",
-  s: "ArrowLeft",
+  a: "ArrowLeft",
   d: "ArrowDown",
   f: "ArrowRight",
 };
