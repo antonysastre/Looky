@@ -94,7 +94,7 @@ export class MenuBar {
     let tracked: Tracked;
     const action = () => {
       if (command.checked) tracked.checked = undefined;
-      command.run();
+      if (!document.querySelector("dialog[open]")) command.run();
       this.sync();
     };
     const options = { text: command.text, accelerator: command.keys, enabled, action };
