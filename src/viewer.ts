@@ -356,16 +356,19 @@ export class Viewer {
     this.view.scale = 1;
     this.view.x = this.view.y = 0;
 
-    if (item.kind === "video") this.showVideo(item, token);
-    else this.showImage(item, token);
+    if (item.kind === "video") {
+      this.showVideo(item, token);
+      this.preloadAround(index);
+    } else {
+      this.showImage(item, token, index);
+    }
 
     this.renderStrip();
     if (!this.info.hidden) this.renderInfo();
-    this.preloadAround(index);
     if (this.slideTimer) this.restartSlideshow();
   }
 
-  private showImage(item: MediaItem, token: number) {
+  private showImage(item: MediaItem, token: number, index: number) {
     const low = document.createElement("img");
     low.className = "low";
     low.src = thumbUrl(item);
@@ -394,6 +397,7 @@ export class Viewer {
       this.frame.classList.add("sharp");
       this.root.classList.remove("loading");
       this.updateZoomLabel();
+      this.preloadAround(index);
     };
     full.complete && full.naturalWidth ? reveal() : full.decode().then(reveal, reveal);
   }
@@ -446,13 +450,15 @@ export class Viewer {
 
   private preloadAround(index: number) {
     const keep = new Set<string>();
-    for (const offset of [1, -1, 2]) {
+    for (const offset of [2, -1, 1]) {
       const item = this.items[index + offset];
       if (!item || item.kind !== "image") continue;
       keep.add(item.path);
       if (!this.preloaded.has(item.path)) {
         const img = this.load(item);
-        img.decode().catch(() => {});
+        img.decode().catch(() => {
+          if (this.preloaded.get(item.path) === img) this.preloaded.delete(item.path);
+        });
         this.preloaded.set(item.path, img);
       }
     }

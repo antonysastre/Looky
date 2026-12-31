@@ -22,7 +22,24 @@ const SCRATCH: &str = "scratch";
 #[cfg(target_os = "macos")]
 const QUICKLOOK_LIMIT: Duration = Duration::from_secs(10);
 
-type Job = Box<dyn FnOnce() + Send>;
+const PREVIEWS_KEPT: usize = 4;
+
+struct Job {
+    work: Box<dyn FnOnce() -> Option<Thumb> + Send>,
+    done: Box<dyn FnOnce(Option<Thumb>) + Send>,
+}
+
+impl Job {
+    fn run(self) {
+        let thumb =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(self.work)).unwrap_or_default();
+        (self.done)(thumb)
+    }
+
+    fn skip(self) {
+        (self.done)(None)
+    }
+}
 
 #[derive(Default)]
 struct Jobs {
@@ -32,7 +49,14 @@ struct Jobs {
 
 impl Jobs {
     fn next(&mut self) -> Option<Job> {
-        self.previews.pop_front().or_else(|| self.thumbs.pop())
+        self.previews.pop_back().or_else(|| self.thumbs.pop())
+    }
+
+    fn add_preview(&mut self, job: Job) -> Option<Job> {
+        self.previews.push_back(job);
+        (self.previews.len() > PREVIEWS_KEPT)
+            .then(|| self.previews.pop_front())
+            .flatten()
     }
 }
 
@@ -166,7 +190,7 @@ impl Thumbs {
                             jobs = queue.ready.wait(jobs).unwrap();
                         }
                     };
-                    job();
+                    job.run();
                 })
                 .expect("spawn thumbnail worker");
         }
@@ -194,8 +218,11 @@ impl Thumbs {
             },
             done,
         );
-        self.queue.jobs.lock().unwrap().previews.push_back(job);
+        let stale = self.queue.jobs.lock().unwrap().add_preview(job);
         self.queue.ready.notify_one();
+        if let Some(stale) = stale {
+            stale.skip();
+        }
     }
 
     fn job(
@@ -204,11 +231,10 @@ impl Thumbs {
         done: impl FnOnce(Option<Thumb>) + Send + 'static,
     ) -> Job {
         let dir = self.dir.clone();
-        Box::new(move || {
-            let thumb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&dir)))
-                .unwrap_or_default();
-            done(thumb)
-        })
+        Job {
+            work: Box::new(move || work(&dir)),
+            done: Box::new(done),
+        }
     }
 }
 
@@ -548,6 +574,38 @@ fn system_thumbnail(_path: &Path, _dir: &Path) -> Option<Vec<u8>> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_previews_come_first_and_stale_ones_are_skipped() {
+        let served = Arc::new(Mutex::new(Vec::new()));
+        let preview = |id: u32| {
+            let served = served.clone();
+            Job {
+                work: Box::new(move || {
+                    Some(Thumb {
+                        bytes: vec![id as u8],
+                        mime: "image/jpeg",
+                    })
+                }),
+                done: Box::new(move |thumb| served.lock().unwrap().push((id, thumb.is_some()))),
+            }
+        };
+        let mut jobs = Jobs::default();
+
+        for id in 1..=6 {
+            if let Some(stale) = jobs.add_preview(preview(id)) {
+                stale.skip();
+            }
+        }
+        while let Some(job) = jobs.next() {
+            job.run();
+        }
+
+        assert_eq!(
+            *served.lock().unwrap(),
+            [(1, false), (2, false), (6, true), (5, true), (4, true), (3, true)]
+        );
+    }
 
     #[test]
     fn startup_clears_only_scratch_left_by_copies_that_are_gone() {
