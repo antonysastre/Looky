@@ -709,17 +709,11 @@ function startStitch() {
   const items = markedItems();
   if (items.length < 2 || items.some((i) => i.kind !== "video")) return;
   const key = items[0];
-  const folder = outputFolder();
+  const folder = tree.output || null;
   const job = jobs.add(`${stemOf(key.name)} stitched`, `${items.length} videos · ${baseName(folder ?? parentDir(key.path))}`);
   grid.clearMarks();
   toast(`Stitching ${items.length} videos…`);
   track(job, stitchVideos(job.id, items.map((i) => i.path), folder).then((output) => ({ outputs: [output], failures: [] })), "stitch");
-}
-
-function outputFolder() {
-  const name = sortFolders.output;
-  if (!name) return null;
-  return state.folder.endsWith(`/${name}`) ? state.folder : `${state.folder}/${name}`;
 }
 
 const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: string }> = {
@@ -732,7 +726,7 @@ const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: stri
 const activeJobs = new Set<string>();
 
 function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
-  const folder = outputFolder();
+  const folder = tree.output || null;
   const signature = JSON.stringify([item.path, mode, sections, folder]);
   if (activeJobs.has(signature)) return toast("That export is already running");
   activeJobs.add(signature);

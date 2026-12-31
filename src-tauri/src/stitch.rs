@@ -1,5 +1,5 @@
 use crate::ffmpeg::{concat_filter, probe, run_ffmpeg, Clip, Part};
-use crate::files::{reserve_path, saving_in};
+use crate::files::{output_folder, reserve_path};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
@@ -18,12 +18,9 @@ pub async fn stitch_videos(
 ) -> Result<String, String> {
     let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
-        let folder = folder
-            .as_deref()
-            .map(Path::new)
-            .or_else(|| Path::new(paths.first()?).parent())
-            .ok_or("Missing folder")?;
-        saving_in(folder, || stitch(job, &paths, folder, &cache, progress))
+        let key = Path::new(paths.first().ok_or("Missing folder")?);
+        let folder = output_folder(folder.as_deref(), key)?;
+        stitch(job, &paths, folder, &cache, progress)
     })
     .await
 }

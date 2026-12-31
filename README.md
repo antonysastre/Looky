@@ -66,11 +66,11 @@ E S D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; 
 
 Click a folder in the sidebar to browse it, or double-click to make it the top. Right-click to create, rename or trash. Drag photos and videos onto a folder to move them.
 
+Right-click a folder and choose Output Folder to save new videos there. It gets a yellow dot, and is pinned at the bottom of the sidebar while you browse elsewhere. Choose it again to stop.
+
 ## Sort
 
 Open the right sidebar and name up to nine folders. Press 1–9 to move the selection into one. While slot 1 has a name, 1 sorts instead of showing actual pixels.
-
-Hover a folder and click the camera to make it the output folder. New videos are saved there until you click it again.
 
 ## Edit
 

@@ -4,6 +4,8 @@ import {
   baseName,
   collator,
   createFolder,
+  isDir,
+  isWithin,
   listFolders,
   moveKeyOf,
   parentDir,
@@ -15,6 +17,8 @@ import {
 } from "./api";
 import { icons } from "./icons";
 import { ContextMenu } from "./menu";
+
+const OUTPUT_KEY = "looky.outputFolder";
 
 interface Row extends Folder {
   level: number;
@@ -42,15 +46,25 @@ export class FolderTree {
   private editing = "";
   private input: HTMLInputElement | null = null;
   private menuRow = "";
+  private chosen = localStorage.getItem(OUTPUT_KEY) ?? "";
+  private away = "";
+  private pin = document.createElement("button");
   private rowMenu = new ContextMenu<string>([
     ["New Folder", (path) => this.create(path)],
     ["Rename", (path) => this.edit(path)],
+    null,
+    ["Output Folder", (path) => this.toggleOutput(path), (path) => path === this.output],
     null,
     ["Show in Finder", (path) => revealItemInDir(path)],
     null,
     ["Move to Trash", (path) => this.opts.onTrash(path)],
   ]);
   private blankMenu = new ContextMenu<string>([["New Folder", (path) => this.create(path)]]);
+  private pinMenu = new ContextMenu<string>([
+    ["Output Folder", (path) => this.toggleOutput(path), () => true],
+    null,
+    ["Show in Finder", (path) => revealItemInDir(path)],
+  ]);
 
   constructor(
     private el: HTMLElement,
@@ -59,6 +73,13 @@ export class FolderTree {
     el.addEventListener("click", (e) => this.onClick(e));
     el.addEventListener("keydown", (e) => this.onKey(e));
     el.addEventListener("contextmenu", (e) => this.onMenu(e));
+    this.pin.className = "tree-row tree-pin";
+    this.pin.hidden = true;
+    this.pin.innerHTML = `<span class="tree-name"></span>`;
+    this.pin.append(this.outputMark("Output folder"));
+    this.pin.addEventListener("click", () => this.opts.onOpen(this.away));
+    this.pin.addEventListener("contextmenu", (e) => this.pinMenu.popup(e, this.away));
+    el.after(this.pin);
     listen<{ root: string; folders: string[] | null }>("folders-changed", ({ payload }) => {
       if (payload.root === this.root) this.reload(payload.folders);
     });
@@ -71,6 +92,13 @@ export class FolderTree {
     for (let dir = folder; dir !== this.root; ) this.expanded.add((dir = parentDir(dir)));
     this.revealing = true;
     this.sync();
+  }
+
+  get output() {
+    const { chosen } = this;
+    if (!this.holds(chosen)) return this.away === chosen ? chosen : "";
+    const siblings = this.listings.get(parentDir(chosen))?.folders;
+    return chosen === this.root || !siblings || siblings.some((folder) => folder.path === chosen) ? chosen : "";
   }
 
   isFocusedOn(folder: string) {
@@ -97,6 +125,27 @@ export class FolderTree {
     this.listings.clear();
     this.requests.clear();
     this.watching = this.watching.then(() => watchFolders(root)).catch(() => undefined);
+    this.locate();
+  }
+
+  private choose(folder: string) {
+    this.chosen = folder;
+    localStorage.setItem(OUTPUT_KEY, folder);
+    this.locate();
+  }
+
+  private async locate() {
+    const { chosen } = this;
+    if (!chosen || this.holds(chosen)) return;
+    const away = (await isDir(chosen).catch(() => false)) ? chosen : "";
+    if (chosen !== this.chosen || away === this.away) return;
+    this.away = away;
+    this.sync();
+  }
+
+  private toggleOutput(folder: string) {
+    this.choose(folder === this.output ? "" : folder);
+    this.sync();
   }
 
   private load(dir: string) {
@@ -180,6 +229,7 @@ export class FolderTree {
     this.expanded = new Set([...this.expanded].map(move));
     this.current = move(this.current);
     this.active = move(this.active);
+    this.choose(move(this.chosen));
     if (this.root === from) this.setRoot(to);
     if (this.root === to) this.sync();
     else this.load(parentDir(to));
@@ -201,7 +251,10 @@ export class FolderTree {
     if (!rows.some((row) => row.path === this.active)) this.active = this.root;
 
     const focused = this.el.contains(document.activeElement);
-    this.el.replaceChildren(...rows.map((row) => this.createRow(row)));
+    const output = this.output;
+    this.el.replaceChildren(...rows.map((row) => this.createRow(row, output)));
+    this.pin.hidden = !output || this.holds(output);
+    this.pin.firstElementChild!.textContent = baseName(output);
     if (focused) this.focusActive();
     const selected = this.revealing && this.el.querySelector('[aria-selected="true"]');
     if (!selected) return;
@@ -209,7 +262,7 @@ export class FolderTree {
     selected.scrollIntoView({ block: "nearest" });
   }
 
-  private createRow(row: Row) {
+  private createRow(row: Row, output: string) {
     const el = document.createElement("div");
     el.className = "tree-row";
     el.classList.toggle("targeted", row.path === this.menuRow);
@@ -223,6 +276,9 @@ export class FolderTree {
     el.innerHTML = `<span class="tree-twist" aria-hidden="true">${row.hasFolders ? icons.next : ""}</span><span class="tree-name"></span><span class="tree-count"></span>`;
     el.children[1].textContent = row.name;
     el.children[2].textContent = row.count ? row.count.toLocaleString() : "";
+    const inside = output !== row.path && isWithin(output, row.path) && !this.expanded.has(row.path);
+    if (output === row.path) el.children[1].after(this.outputMark("Output folder"));
+    else if (inside) el.children[1].after(this.outputMark(`Output: ${baseName(output)}`, true));
     if (row.path !== this.editing) return el;
     const input = document.createElement("input");
     input.className = "tree-input";
@@ -231,6 +287,16 @@ export class FolderTree {
     input.spellcheck = false;
     input.setAttribute("aria-label", `Name of ${row.name}`);
     el.children[1].replaceWith(input);
+    return el;
+  }
+
+  private outputMark(label: string, inside = false) {
+    const el = document.createElement("span");
+    el.className = "tree-output";
+    el.classList.toggle("inside", inside);
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", label);
+    el.dataset.tip = label;
     return el;
   }
 

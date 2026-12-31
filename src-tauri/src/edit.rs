@@ -1,5 +1,5 @@
 use crate::ffmpeg::{probe, run_ffmpeg, DISK_FULL};
-use crate::files::{reserve_path, saving_in};
+use crate::files::{output_folder, reserve_path};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
@@ -44,14 +44,8 @@ pub async fn edit_video(
     let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
         let path = Path::new(&path);
-        let folder = folder
-            .as_deref()
-            .map(Path::new)
-            .or(path.parent())
-            .ok_or("Missing folder")?;
-        saving_in(folder, || {
-            edit(job, path, folder, &cache, &sections, mode, progress)
-        })
+        let folder = output_folder(folder.as_deref(), path)?;
+        edit(job, path, folder, &cache, &sections, mode, progress)
     })
     .await
 }

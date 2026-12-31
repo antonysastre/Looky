@@ -1,8 +1,5 @@
-import { icons } from "./icons";
-
 const STORAGE_KEY = "looky.sortFolders";
 const OPEN_KEY = "looky.sortFoldersOpen";
-const OUTPUT_KEY = "looky.outputSlot";
 
 export const SLOTS = 9;
 
@@ -10,8 +7,6 @@ export class SortFolders {
   private names = load();
   private rows: HTMLLIElement[];
   private inputs: HTMLInputElement[];
-  private outputs: HTMLButtonElement[];
-  private outputSlot = Number(localStorage.getItem(OUTPUT_KEY));
   private returnFocus: HTMLElement | null = null;
 
   constructor(
@@ -23,7 +18,7 @@ export class SortFolders {
     list.innerHTML = Array.from(
       { length: SLOTS },
       (_, i) =>
-        `<li><label><kbd>${i + 1}</kbd><span class="visually-hidden">Folder for key ${i + 1}</span><input placeholder=" " autocomplete="off" spellcheck="false" /></label><button class="icon-button slot-output" aria-label="Output to folder ${i + 1}" data-tip="Output folder">${icons.video}</button></li>`,
+        `<li><label><kbd>${i + 1}</kbd><span class="visually-hidden">Folder for key ${i + 1}</span><input placeholder=" " autocomplete="off" spellcheck="false" /></label></li>`,
     ).join("");
     this.rows = [...list.querySelectorAll("li")];
     this.inputs = this.rows.map((row) => row.querySelector("input")!);
@@ -32,9 +27,6 @@ export class SortFolders {
       input.addEventListener("blur", () => this.save());
       input.addEventListener("keydown", (e) => this.onKey(e, i));
     });
-    this.outputs = this.rows.map((row) => row.querySelector("button")!);
-    this.outputs.forEach((button, i) => button.addEventListener("click", () => this.pickOutput(i + 1)));
-    this.syncOutput();
     drawer.addEventListener("focusin", (e) => {
       const from = e.relatedTarget as HTMLElement | null;
       if (!from || !drawer.contains(from)) this.returnFocus = from;
@@ -50,10 +42,6 @@ export class SortFolders {
     return this.names[slot - 1] ?? "";
   }
 
-  get output() {
-    return this.name(this.outputSlot);
-  }
-
   toggle(open = !this.isOpen) {
     if (!open && this.drawer.contains(document.activeElement)) this.leave();
     this.drawer.hidden = !open;
@@ -67,18 +55,6 @@ export class SortFolders {
     row.classList.remove("hit");
     void row.offsetWidth;
     row.classList.add("hit");
-  }
-
-  private pickOutput(slot: number) {
-    this.save();
-    this.outputSlot = slot === this.outputSlot ? 0 : slot;
-    this.syncOutput();
-  }
-
-  private syncOutput() {
-    if (!this.output) this.outputSlot = 0;
-    localStorage.setItem(OUTPUT_KEY, String(this.outputSlot));
-    this.outputs.forEach((button, i) => button.setAttribute("aria-pressed", String(i + 1 === this.outputSlot)));
   }
 
   private onKey(e: KeyboardEvent, i: number) {
@@ -103,7 +79,6 @@ export class SortFolders {
     if (names.every((name, i) => name === this.names[i])) return;
     this.names = names;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.names));
-    this.syncOutput();
     this.onChange();
   }
 }
