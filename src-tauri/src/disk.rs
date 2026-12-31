@@ -87,21 +87,42 @@ pub fn copy_in_turns(
     priority: Priority,
     on_chunk: impl Fn(u64, u64) -> bool,
 ) -> std::io::Result<()> {
+    let reads = is_external(from);
+    let writes = to.parent().is_some_and(is_external);
+    copy(from, to, reads, writes, priority, on_chunk)
+}
+
+fn copy(
+    from: &Path,
+    to: &Path,
+    reads: bool,
+    writes: bool,
+    priority: Priority,
+    on_chunk: impl Fn(u64, u64) -> bool,
+) -> std::io::Result<()> {
     let mut source = File::open(from)?;
     let total = source.metadata()?.len();
-    let mut target = File::create(to)?;
+    let mut target = {
+        let _io = writes.then(|| take(priority));
+        File::create(to)?
+    };
     let mut buffer = vec![0u8; COPY_CHUNK];
     let mut copied = 0;
-    let external = is_external(from) || to.parent().is_some_and(is_external);
     loop {
         let read = {
-            let _io = external.then(|| take(priority));
+            let _io = reads.then(|| take(priority));
             source.read(&mut buffer)?
         };
         if read == 0 {
             return Ok(());
         }
-        target.write_all(&buffer[..read])?;
+        {
+            let _io = writes.then(|| take(priority));
+            target.write_all(&buffer[..read])?;
+            if writes {
+                let _ = target.sync_data();
+            }
+        }
         copied += read as u64;
         if !on_chunk(copied, total) {
             return Err(std::io::ErrorKind::Interrupted.into());
@@ -159,5 +180,29 @@ mod tests {
         turns.sort_by_key(|t| t.2);
         assert_eq!(turns[0].0, "urgent");
         assert_eq!(turns.len(), 5);
+    }
+
+    #[test]
+    fn writes_to_an_external_drive_wait_for_their_turn() {
+        let dir = std::env::temp_dir().join(format!("looky-disk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, queued, free) = (dir.join("from"), dir.join("queued"), dir.join("free"));
+        std::fs::write(&from, b"frames").unwrap();
+
+        let held = take_turn(false);
+        copy(&from, &free, false, false, Priority::Background, |_, _| true).unwrap();
+        let writer = std::thread::spawn({
+            let (from, queued) = (from.clone(), queued.clone());
+            move || copy(&from, &queued, false, true, Priority::Background, |_, _| true)
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let waiting = !queued.exists();
+        drop(held);
+        writer.join().unwrap().unwrap();
+
+        assert_eq!(std::fs::read(&free).unwrap(), b"frames");
+        assert!(waiting);
+        assert_eq!(std::fs::read(&queued).unwrap(), b"frames");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
