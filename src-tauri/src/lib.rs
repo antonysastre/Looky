@@ -4,6 +4,8 @@ mod extract;
 mod ffmpeg;
 mod files;
 mod folders;
+#[cfg(target_os = "macos")]
+mod imageio;
 mod jobs;
 mod media;
 mod raw;

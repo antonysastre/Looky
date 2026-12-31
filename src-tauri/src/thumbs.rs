@@ -339,15 +339,27 @@ fn render_image(path: &Path, dir: &Path) -> Option<Vec<u8>> {
         let _io = crate::disk::exclusive(path);
         std::fs::read(path).ok()?
     };
-    decode_image(path, &bytes).or_else(|| {
-        if !crate::disk::is_external(path) {
-            return system_thumbnail(path, dir);
-        }
-        let scratch = Scratch::new(dir)?;
-        let copy = scratch.path(path.file_name()?);
-        std::fs::write(&copy, &bytes).ok()?;
-        system_thumbnail(&copy, dir)
-    })
+    decode_image(path, &bytes)
+        .or_else(|| native_thumbnail(&bytes))
+        .or_else(|| {
+            if !crate::disk::is_external(path) {
+                return system_thumbnail(path, dir);
+            }
+            let scratch = Scratch::new(dir)?;
+            let copy = scratch.path(path.file_name()?);
+            std::fs::write(&copy, &bytes).ok()?;
+            system_thumbnail(&copy, dir)
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn native_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    crate::imageio::thumbnail(bytes, BOX_W, BOX_H, QUALITY)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_thumbnail(_bytes: &[u8]) -> Option<Vec<u8>> {
+    None
 }
 
 fn decode_image(path: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
@@ -463,7 +475,8 @@ fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
 
 fn encode(img: DynamicImage) -> Option<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
-    if img.color().has_alpha() {
+    let see_through = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p[3] < 255);
+    if see_through {
         img.into_rgba8()
             .write_to(&mut out, image::ImageFormat::Png)
             .ok()?;
@@ -605,6 +618,16 @@ mod tests {
             *served.lock().unwrap(),
             [(1, false), (2, false), (6, true), (5, true), (4, true), (3, true)]
         );
+    }
+
+    #[test]
+    fn only_see_through_pictures_are_kept_as_png() {
+        let filled = |alpha| {
+            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, alpha])))
+        };
+
+        assert_eq!(mime_of(&encode(filled(255)).unwrap()), "image/jpeg");
+        assert_eq!(mime_of(&encode(filled(120)).unwrap()), "image/png");
     }
 
     #[test]
