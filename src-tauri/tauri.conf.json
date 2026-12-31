@@ -21,6 +21,7 @@
         "minHeight": 400,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "trafficLightPosition": { "x": 19, "y": 28 },
         "backgroundColor": "#262626",
         "dragDropEnabled": true
       }
@@ -28,7 +29,7 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "img-src": "'self' data: thumb: preview: media: http://thumb.localhost http://preview.localhost http://media.localhost",
+        "img-src": "'self' data: symbol: thumb: preview: media: http://thumb.localhost http://preview.localhost http://media.localhost",
         "media-src": "'self' media: http://media.localhost",
         "connect-src": "'self' ipc: http://ipc.localhost"
       }
@@ -38,6 +39,7 @@
     "active": true,
     "targets": "all",
     "category": "Photography",
+    "macOS": { "minimumSystemVersion": "14.0" },
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
     "icon": [
       "icons/32x32.png",

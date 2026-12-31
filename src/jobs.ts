@@ -151,7 +151,8 @@ export class Jobs {
     this.count.hidden = !running.length;
     this.count.textContent = String(running.length);
     const average = running.reduce((sum, j) => sum + j.progress, 0) / (running.length || 1);
-    this.button.style.setProperty("--progress", String(running.length ? average : 1));
+    this.button.style.setProperty("--progress", String(running.length ? average : 0));
+    this.button.classList.toggle("running", running.length > 0);
     this.button.dataset.tip = running.length
       ? `${running.length} running · ${Math.round(average * 100)}%`
       : "Jobs";

@@ -13,6 +13,9 @@ const GROUPS: [title: string, rows: Row[]][] = [
       ["Sort folder", "1–9"],
       ["Trash", "⌘⌫"],
       ["Undo", "⌘Z"],
+      ["Show in Finder", "⌥⌘R"],
+      ["Show folders", "⌥⌘S"],
+      ["New folder", "⇧⌘N"],
       ["Full screen", "⌃⌘F"],
       ["Shortcuts", "?"],
     ],
@@ -94,10 +97,14 @@ export class Help {
     }
     if (!asked || typing) return false;
     e.preventDefault();
-    if (e.repeat) return true;
+    if (!e.repeat) this.open();
+    return true;
+  }
+
+  open() {
+    if (this.dialog.open) return;
     this.dialog.showModal();
     this.dialog.focus();
     this.dialog.scrollTop = 0;
-    return true;
   }
 }

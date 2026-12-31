@@ -1,4 +1,3 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   fpsLabel,
   imageUrl,
@@ -18,7 +17,7 @@ import {
 import { icons } from "./icons";
 import { SKIP_SECONDS, Trimmer } from "./trim";
 
-const BACKGROUNDS = ["black", "graphite", "grey"] as const;
+export const BACKGROUNDS = ["black", "graphite", "grey"] as const;
 const SLIDE_MS = 4000;
 const IDLE_MS = 2200;
 const MAX_SCALE = 16;
@@ -32,7 +31,7 @@ interface Options {
   folderLabel: (item: MediaItem) => string;
   gridLabel: () => string;
   onFolder: (item: MediaItem) => void;
-  onSortFolders: () => void;
+  onChange: () => void;
   onEdit: (item: MediaItem, sections: Section[], mode: EditMode) => void;
   onHint: (text: string) => void;
 }
@@ -84,18 +83,18 @@ export class Viewer {
     this.background = Number(localStorage.getItem("looky.background") ?? 0) % BACKGROUNDS.length;
     host.insertAdjacentHTML(
       "beforeend",
-      `<div class="viewer" hidden tabindex="-1" role="dialog" aria-modal="true" aria-label="Viewer">
+      `<div class="viewer" hidden tabindex="-1" role="region" aria-label="Viewer">
         <div class="stage"><div class="frame"></div></div>
         <div class="viewer-loading" aria-hidden="true"></div>
         <button class="nav nav-prev" data-action="prev" aria-label="Previous">${icons.prev}</button>
         <button class="nav nav-next" data-action="next" aria-label="Next">${icons.next}</button>
         <nav class="filmstrip" aria-label="Filmstrip"></nav>
-        <aside class="info" hidden></aside>
         <div class="editbar" role="region" aria-label="Edit video" hidden></div>
-      </div>`,
+      </div>
+      <aside class="info" aria-label="Info" hidden></aside>`,
     );
-    toolbar.insertAdjacentHTML(
-      "beforeend",
+    toolbar.querySelector("#jobs")!.insertAdjacentHTML(
+      "beforebegin",
       `<div class="viewer-bar" hidden data-tauri-drag-region>
           <button class="viewer-back" data-action="close" aria-label="Back to grid" data-tip="Back to grid" data-key="Esc">${icons.prev}<span class="viewer-back-label"></span></button>
           <div class="viewer-title" data-tauri-drag-region>
@@ -104,12 +103,9 @@ export class Viewer {
             <span class="viewer-count"></span>
           </div>
           <span class="viewer-zoom" aria-live="polite"></span>
-          <button class="icon-button" data-action="background" aria-label="Change backdrop" data-tip="Change backdrop" data-key="B">${icons.background}</button>
-          <button class="icon-button" data-action="slideshow" aria-label="Play slideshow" aria-pressed="false" data-tip="Play slideshow" data-key="P">${icons.slideshow}</button>
-          <button class="icon-button" data-action="sortFolders" aria-label="Sort folders" data-tip="Sort folders">${icons.sortFolders}</button>
-          <button class="icon-button" data-action="reveal" aria-label="Show in Finder" data-tip="Show in Finder">${icons.reveal}</button>
+          <button class="icon-button" data-action="slideshow" aria-label="Play slideshow" data-tip="Play slideshow" data-key="P">${icons.slideshow}</button>
           <button class="icon-button" data-action="trash" aria-label="Trash" data-tip="Trash" data-key="⌘⌫">${icons.trash}</button>
-          <button class="icon-button" data-action="info" aria-label="Show info" aria-pressed="false" data-tip="Info" data-key="⌘I">${icons.info}</button>
+          <button class="icon-button" data-action="info" aria-label="Info" aria-pressed="false" data-tip="Info" data-key="⌘I">${icons.info}</button>
       </div>`,
     );
     this.root = host.querySelector(".viewer")!;
@@ -123,7 +119,7 @@ export class Viewer {
     this.folder = this.bar.querySelector(".viewer-folder")!;
     this.zoomLabel = this.bar.querySelector(".viewer-zoom")!;
     this.strip = this.root.querySelector(".filmstrip")!;
-    this.info = this.root.querySelector(".info")!;
+    this.info = host.querySelector(".info")!;
     this.slideButton = this.bar.querySelector('[data-action="slideshow"]')!;
     this.trimmer = new Trimmer(this.root.querySelector(".editbar")!, {
       onRun: (item, sections, mode) => this.opts.onEdit(item, sections, mode),
@@ -144,6 +140,7 @@ export class Viewer {
     this.show(index);
     this.wake();
     this.root.focus({ preventScroll: true });
+    this.opts.onChange();
   }
 
   update(items: MediaItem[], index: number) {
@@ -164,6 +161,7 @@ export class Viewer {
     document.body.classList.remove("viewing");
     (this.previousFocus as HTMLElement | null)?.focus?.({ preventScroll: true });
     this.opts.onClose(this.index);
+    this.opts.onChange();
   }
 
   handleKey(e: KeyboardEvent) {
@@ -291,12 +289,9 @@ export class Viewer {
         prev: () => this.go(-1),
         next: () => this.go(1),
         info: () => this.toggleInfo(),
-        background: () => this.cycleBackground(),
         slideshow: () => this.toggleSlideshow(),
-        reveal: () => revealItemInDir(this.items[this.index].path),
         trash: () => this.trash(),
         folder: () => this.opts.onFolder(this.items[this.index]),
-        sortFolders: () => this.opts.onSortFolders(),
       };
       actions[action]?.();
     };
@@ -525,7 +520,7 @@ export class Viewer {
     this.apply();
   }
 
-  private zoomBy(factor: number) {
+  zoomBy(factor: number) {
     this.zoomTo(this.view.scale * factor);
   }
 
@@ -606,11 +601,23 @@ export class Viewer {
     }
   }
 
-  private toggleInfo() {
+  get infoOpen() {
+    return this.isOpen && !this.info.hidden;
+  }
+
+  get playing() {
+    return Boolean(this.slideTimer);
+  }
+
+  get backdrop() {
+    return this.background;
+  }
+
+  toggleInfo() {
     this.info.hidden = !this.info.hidden;
-    this.root.classList.toggle("with-info", !this.info.hidden);
     this.infoButton.setAttribute("aria-pressed", String(!this.info.hidden));
     if (!this.info.hidden) this.renderInfo();
+    this.opts.onChange();
   }
 
   private async renderInfo() {
@@ -636,12 +643,17 @@ export class Viewer {
   }
 
   private cycleBackground() {
-    this.background = (this.background + 1) % BACKGROUNDS.length;
-    this.root.dataset.background = BACKGROUNDS[this.background];
-    localStorage.setItem("looky.background", String(this.background));
+    this.setBackdrop((this.background + 1) % BACKGROUNDS.length);
   }
 
-  private toggleSlideshow() {
+  setBackdrop(index: number) {
+    this.background = index;
+    this.root.dataset.background = BACKGROUNDS[this.background];
+    localStorage.setItem("looky.background", String(this.background));
+    this.opts.onChange();
+  }
+
+  toggleSlideshow() {
     if (this.slideTimer) this.stopSlideshow();
     else this.restartSlideshow();
   }
@@ -669,11 +681,11 @@ export class Viewer {
   private syncSlideButton() {
     const playing = Boolean(this.slideTimer);
     this.root.classList.toggle("playing", playing);
-    this.slideButton.setAttribute("aria-pressed", String(playing));
-    this.slideButton.innerHTML = playing ? icons.pause : icons.slideshow;
+    this.slideButton.innerHTML = playing ? icons.slideshowPause : icons.slideshow;
     const label = playing ? "Pause slideshow" : "Play slideshow";
     this.slideButton.setAttribute("aria-label", label);
     this.slideButton.dataset.tip = label;
+    this.opts.onChange();
   }
 
   private async trash() {
@@ -685,7 +697,7 @@ export class Viewer {
     this.root.classList.remove("idle");
     clearTimeout(this.idleTimer);
     this.idleTimer = window.setTimeout(() => {
-      if (this.root.querySelector(".filmstrip:hover, .info:hover, .nav:hover")) return this.wake();
+      if (this.root.querySelector(".filmstrip:hover, .nav:hover")) return this.wake();
       this.root.classList.add("idle");
     }, IDLE_MS);
   }

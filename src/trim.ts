@@ -47,11 +47,11 @@ export class Trimmer {
     root.innerHTML = `
       <div class="edit-row">
         <button class="icon-button" data-edit="back" aria-label="Back ${SKIP_SECONDS} seconds" data-tip="Back ${SKIP_SECONDS} s" data-key="J">${icons.skipBack}</button>
-        <button class="icon-button edit-play" data-edit="play" aria-label="Play" data-tip="Play" data-key="Space">${icons.playFill}</button>
+        <button class="icon-button edit-play" data-edit="play" aria-label="Play" data-tip="Play" data-key="Space">${icons.play}</button>
         <button class="icon-button" data-edit="forward" aria-label="Forward ${SKIP_SECONDS} seconds" data-tip="Forward ${SKIP_SECONDS} s" data-key="L">${icons.skipForward}</button>
         <button class="icon-button edit-mute" data-edit="mute" data-key="M"></button>
         <span class="edit-time"></span>
-        <div class="edit-track" aria-label="Timeline">
+        <div class="edit-track" role="slider" tabindex="0" aria-label="Timeline" aria-valuemin="0">
           <div class="edit-ranges"></div>
           <div class="edit-pending" hidden></div>
           <div class="edit-playhead"></div>
@@ -106,6 +106,13 @@ export class Trimmer {
       this.returnFocus();
     });
     this.track.addEventListener("pointerdown", (e) => this.onPointerDown(e));
+    this.track.addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      if (!step || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.skip(step);
+    });
   }
 
   attach(item: MediaItem, video: HTMLVideoElement) {
@@ -229,7 +236,6 @@ export class Trimmer {
     const label = this.muted ? "Unmute" : "Mute";
     this.muteButton.innerHTML = this.muted ? icons.volumeOff : icons.volume;
     this.muteButton.setAttribute("aria-label", label);
-    this.muteButton.setAttribute("aria-pressed", String(this.muted));
     this.muteButton.dataset.tip = label;
   }
 
@@ -241,7 +247,7 @@ export class Trimmer {
   private syncPlay() {
     const playing = Boolean(this.video && !this.video.paused && !this.video.ended);
     const label = playing ? "Pause" : "Play";
-    this.playButton.innerHTML = playing ? icons.pauseFill : icons.playFill;
+    this.playButton.innerHTML = playing ? icons.pause : icons.play;
     this.playButton.setAttribute("aria-label", label);
     this.playButton.dataset.tip = label;
   }
@@ -323,6 +329,9 @@ export class Trimmer {
     const time = `${formatTime(video.currentTime)} / ${formatTime(duration)}`;
     if (time !== this.lastTime) {
       this.time.textContent = time;
+      this.track.setAttribute("aria-valuemax", String(duration));
+      this.track.setAttribute("aria-valuenow", String(video.currentTime));
+      this.track.setAttribute("aria-valuetext", time);
       this.lastTime = time;
     }
   }

@@ -3,9 +3,8 @@ import { icons } from "./icons";
 const STORAGE_KEY = "looky.sortFolders";
 const OPEN_KEY = "looky.sortFoldersOpen";
 const OUTPUT_KEY = "looky.outputSlot";
-const PLACEHOLDERS = ["Keep", "Maybe", "Edit", "Reject", "Share", "Archive", "Print", "Family", "Later"];
 
-export const SLOTS = PLACEHOLDERS.length;
+export const SLOTS = 9;
 
 export class SortFolders {
   private names = load();
@@ -21,9 +20,10 @@ export class SortFolders {
     private onToggle: (open: boolean) => void,
   ) {
     const list = drawer.querySelector("ol")!;
-    list.innerHTML = PLACEHOLDERS.map(
-      (placeholder, i) =>
-        `<li><label><kbd>${i + 1}</kbd><span class="visually-hidden">Folder for key ${i + 1}</span><input placeholder="${placeholder}" autocomplete="off" spellcheck="false" /></label><button class="icon-button slot-output" aria-label="Output to folder ${i + 1}" data-tip="Output folder">${icons.video}</button></li>`,
+    list.innerHTML = Array.from(
+      { length: SLOTS },
+      (_, i) =>
+        `<li><label><kbd>${i + 1}</kbd><span class="visually-hidden">Folder for key ${i + 1}</span><input placeholder=" " autocomplete="off" spellcheck="false" /></label><button class="icon-button slot-output" aria-label="Output to folder ${i + 1}" data-tip="Output folder">${icons.video}</button></li>`,
     ).join("");
     this.rows = [...list.querySelectorAll("li")];
     this.inputs = this.rows.map((row) => row.querySelector("input")!);
@@ -39,10 +39,7 @@ export class SortFolders {
       const from = e.relatedTarget as HTMLElement | null;
       if (!from || !drawer.contains(from)) this.returnFocus = from;
     });
-    const close = drawer.querySelector<HTMLElement>('[data-action="close"]')!;
-    close.innerHTML = icons.close;
-    close.addEventListener("click", () => this.toggle(false));
-    drawer.hidden = localStorage.getItem(OPEN_KEY) === "0";
+    drawer.hidden = localStorage.getItem(OPEN_KEY) !== "1";
   }
 
   get isOpen() {

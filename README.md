@@ -16,7 +16,7 @@ Open a folder or file directly: `looky ~/Pictures/Trip`.
 
 ## Keys
 
-E S D F work as ↑ ← ↓ → everywhere.
+E S D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; sorting, subfolders and grouping are also under the ⇅ button.
 
 | Anywhere  |                         |
 | --------- | ----------------------- |
@@ -25,6 +25,9 @@ E S D F work as ↑ ← ↓ → everywhere.
 | ⌘Z        | Undo move or Trash      |
 | ⌘⌫        | Move to Trash           |
 | 1–9       | Move to sort folder     |
+| ⌥⌘R       | Show in Finder          |
+| ⌥⌘S       | Show folders            |
+| ⇧⌘N       | New folder              |
 | ⌃⌘F       | Full screen             |
 | ?         | Shortcuts               |
 
@@ -65,7 +68,7 @@ Click a folder in the sidebar to browse it, or double-click to make it the top. 
 
 ## Sort
 
-Open the sort folders drawer and name up to nine folders. Press 1–9 to move the selection into one. While slot 1 has a name, 1 sorts instead of showing actual pixels.
+Open the right sidebar and name up to nine folders. Press 1–9 to move the selection into one. While slot 1 has a name, 1 sorts instead of showing actual pixels.
 
 Hover a folder and click the camera to make it the output folder. New videos are saved there until you click it again.
 
