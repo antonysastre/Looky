@@ -94,6 +94,17 @@ pub(crate) struct Part {
 pub(crate) type Audio = Option<(u32, String)>;
 
 impl Clip {
+    #[cfg(test)]
+    pub(crate) fn sample(duration: f64, audio: bool) -> Self {
+        Self {
+            path: PathBuf::from("sample.mp4"),
+            ext: "mp4".into(),
+            duration,
+            video: Stream::default(),
+            audio: audio.then(Stream::default),
+        }
+    }
+
     fn rotation(&self) -> i32 {
         let raw = self
             .video

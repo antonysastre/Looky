@@ -48,6 +48,12 @@ fn stitch(
     }
     let key = &clips[0];
     let ext = key.output_ext();
+    let same_container = ext == key.ext || (key.ext == "m4v" && ext == "mp4");
+    let copyable = same_container && clips.iter().all(|c| c.signature() == key.signature());
+    if let Some(clip) = (!copyable).then(|| endless(&clips)).flatten() {
+        let name = clip.path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("Couldn’t read the length of “{name}”"));
+    }
     let stem = key.path.file_stem().unwrap_or_default().to_string_lossy();
     let target =
         reserve_path(folder, &format!("{stem} stitched"), ext).map_err(|e| e.to_string())?;
@@ -56,8 +62,6 @@ fn stitch(
     job.claim(output.render().to_path_buf());
     let total = clips.iter().map(|c| c.duration).sum::<f64>().max(0.001);
 
-    let same_container = ext == key.ext || (key.ext == "m4v" && ext == "mp4");
-    let copyable = same_container && clips.iter().all(|c| c.signature() == key.signature());
     let inputs: Vec<Input> = clips.iter().map(|c| Input::new(&c.path)).collect();
     let list = std::env::temp_dir().join(format!(
         "looky-stitch-{}-{}.txt",
@@ -88,6 +92,12 @@ fn stitch(
             Err(e)
         }
     }
+}
+
+fn endless(clips: &[Clip]) -> Option<&Clip> {
+    clips
+        .iter()
+        .find(|clip| clips[0].has_audio() && !clip.has_audio() && clip.duration <= 0.0)
 }
 
 fn concat_copy(inputs: &[Input], list: &Path, ext: &str) -> Result<Vec<String>, String> {
@@ -146,4 +156,20 @@ fn reencode(clips: &[Clip], inputs: &[Input], ext: &str) -> Vec<String> {
     args.extend(concat_filter(&parts, &audio));
     args.extend(key.encoder_args(webm, key.has_audio()));
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_clip_of_unknown_length_cannot_be_padded_with_silence() {
+        let with_sound = |duration| Clip::sample(duration, true);
+        let silent = |duration| Clip::sample(duration, false);
+
+        assert!(endless(&[with_sound(4.0), silent(0.0)]).is_some());
+        assert!(endless(&[with_sound(4.0), silent(2.0)]).is_none());
+        assert!(endless(&[with_sound(4.0), with_sound(0.0)]).is_none());
+        assert!(endless(&[silent(4.0), silent(0.0)]).is_none());
+    }
 }
