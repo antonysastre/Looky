@@ -93,9 +93,8 @@ export class Viewer {
       </div>
       <aside class="info" aria-label="Info" hidden></aside>`,
     );
-    toolbar.querySelector("#jobs")!.insertAdjacentHTML(
-      "beforebegin",
-      `<div class="viewer-bar" hidden data-tauri-drag-region>
+    this.bar = toolbar.querySelector(".viewer-bar")!;
+    this.bar.innerHTML = `
           <button class="viewer-back" data-action="close" aria-label="Back to grid" data-tip="Back to grid" data-key="Esc">${icons.prev}<span class="viewer-back-label"></span></button>
           <div class="viewer-title" data-tauri-drag-region>
             <span class="viewer-name"></span>
@@ -105,11 +104,8 @@ export class Viewer {
           <span class="viewer-zoom" aria-live="polite"></span>
           <button class="icon-button" data-action="slideshow" aria-label="Play slideshow" data-tip="Play slideshow" data-key="P">${icons.slideshow}</button>
           <button class="icon-button" data-action="trash" aria-label="Trash" data-tip="Trash" data-key="⌘⌫">${icons.trash}</button>
-          <button class="icon-button" data-action="info" aria-label="Info" aria-pressed="false" data-tip="Info" data-key="⌘I">${icons.info}</button>
-      </div>`,
-    );
+          <button class="icon-button" data-action="info" aria-label="Info" aria-pressed="false" data-tip="Info" data-key="⌘I">${icons.info}</button>`;
     this.root = host.querySelector(".viewer")!;
-    this.bar = toolbar.querySelector(".viewer-bar")!;
     this.backLabel = this.bar.querySelector(".viewer-back-label")!;
     this.infoButton = this.bar.querySelector('[data-action="info"]')!;
     this.stage = this.root.querySelector(".stage")!;
