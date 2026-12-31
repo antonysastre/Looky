@@ -105,7 +105,7 @@ pub fn orientation_in(path: &Path, reader: &mut (impl BufRead + Seek)) -> u32 {
 }
 
 fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
-    let meta = std::fs::metadata(&path).ok()?;
+    let meta = std::fs::metadata(&path).ok().filter(|meta| meta.len() > 0)?;
     let modified = meta
         .modified()
         .ok()
@@ -238,4 +238,23 @@ pub fn exif_fields(path: &Path) -> Vec<ExifField> {
             (!value.is_empty()).then_some(ExifField { label, value })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_files_are_not_listed() {
+        let root = std::env::temp_dir().join(format!("looky-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("reserved.mp4"), b"").unwrap();
+        std::fs::write(root.join("a.jpg"), b"x").unwrap();
+
+        let items = scan(&root, false, |_, _| {});
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let names: Vec<_> = items.unwrap().into_iter().map(|item| item.name).collect();
+        assert_eq!(names, ["a.jpg"]);
+    }
 }

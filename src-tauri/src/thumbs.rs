@@ -9,6 +9,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::UNIX_EPOCH;
+#[cfg(target_os = "macos")]
+use std::time::{Duration, Instant};
 
 const BOX_W: u32 = 960;
 const BOX_H: u32 = 480;
@@ -17,6 +19,8 @@ const CACHE_VERSION: u32 = 2;
 const CACHE_BUDGET: u64 = 1024 * 1024 * 1024;
 const CACHE_FLOOR: u64 = 512 * 1024 * 1024;
 const SCRATCH: &str = "scratch";
+#[cfg(target_os = "macos")]
+const QUICKLOOK_LIMIT: Duration = Duration::from_secs(10);
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -449,29 +453,70 @@ fn system_thumbnail(path: &Path, dir: &Path) -> Option<Vec<u8>> {
     let scratch = Scratch::new(dir)?;
     let work = scratch.path("ql");
     std::fs::create_dir_all(&work).ok()?;
-    let status = Command::new("/usr/bin/qlmanage")
+    let child = Command::new("/usr/bin/qlmanage")
         .args(["-t", "-s", &BOX_W.to_string(), "-o"])
         .arg(&work)
         .arg(path)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status();
-    status.ok().filter(|s| s.success()).and_then(|_| {
-        let png = std::fs::read_dir(&work)
-            .ok()?
-            .filter_map(Result::ok)
-            .next()?;
-        let img = image::open(png.path()).ok()?;
-        let img = if img.height() > BOX_H {
-            img.thumbnail(BOX_W, BOX_H)
-        } else {
-            img
-        };
-        encode(img)
-    })
+        .spawn()
+        .ok()?;
+    finished_within(child, QUICKLOOK_LIMIT).filter(|status| status.success())?;
+    let png = std::fs::read_dir(&work)
+        .ok()?
+        .filter_map(Result::ok)
+        .next()?;
+    let img = image::open(png.path()).ok()?;
+    let img = if img.height() > BOX_H {
+        img.thumbnail(BOX_W, BOX_H)
+    } else {
+        img
+    };
+    encode(img)
+}
+
+#[cfg(target_os = "macos")]
+fn finished_within(
+    mut child: std::process::Child,
+    limit: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
 fn system_thumbnail(_path: &Path, _dir: &Path) -> Option<Vec<u8>> {
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_helper_is_stopped_at_its_limit() {
+        let stalled = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let quick = Command::new("/usr/bin/true").spawn().unwrap();
+        let started = Instant::now();
+
+        let stopped = finished_within(stalled, Duration::from_millis(100));
+        let waited = started.elapsed();
+        let done = finished_within(quick, Duration::from_secs(10));
+
+        assert!(stopped.is_none());
+        assert!(waited < Duration::from_secs(5));
+        assert!(done.is_some_and(|status| status.success()));
+    }
 }
