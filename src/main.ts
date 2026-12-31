@@ -257,6 +257,7 @@ const selectionTrash = $<HTMLButtonElement>("selection-trash");
 selectionTrash.innerHTML = `${icons.trash}<span>Trash</span><kbd>⌘⌫</kbd>`;
 selectionTrash.addEventListener("click", () => trashTargets());
 listen<{ id: number; progress: number }>("job-progress", (e) => jobs.progress(e.payload.id, e.payload.progress));
+listen<{ id: number; queued: boolean }>("job-queued", (e) => jobs.queued(e.payload.id, e.payload.queued));
 
 let reading = "";
 listen<{ path: string; done: number; total: number }>("scan-progress", ({ payload }) => {

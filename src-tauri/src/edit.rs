@@ -85,6 +85,8 @@ fn edit(
         return Err("Everything is selected, so nothing would be left".into());
     }
 
+    let copies = whole && clip.retimes_losslessly();
+    let _encoding = (!copies).then(|| job.encode()).transpose()?;
     let outputs_spans: Vec<Vec<Span>> = match mode {
         Mode::Clips => spans.iter().map(|span| vec![*span]).collect(),
         _ => vec![spans],
@@ -130,7 +132,7 @@ fn edit(
         let result = if full {
             Err(DISK_FULL.to_string())
         } else {
-            let args = if whole && clip.retimes_losslessly() {
+            let args = if copies {
                 clip.slow_copy_args(input.arg(), ext)
             } else {
                 clip.cut_args(input.arg(), ext, &outputs_spans[i], mode == Mode::Slowmo)

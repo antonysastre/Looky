@@ -3,7 +3,7 @@ export interface Job {
   title: string;
   detail: string;
   progress: number;
-  status: "running" | "cancelling" | "done" | "failed" | "cancelled";
+  status: "running" | "queued" | "cancelling" | "done" | "failed" | "cancelled";
   output?: string;
   error?: string;
 }
@@ -60,6 +60,13 @@ export class Jobs {
     this.sync(job);
   }
 
+  queued(id: number, queued: boolean) {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job || !this.isCancellable(job)) return;
+    job.status = queued ? "queued" : "running";
+    this.sync(job);
+  }
+
   finish(job: Job, output: string) {
     job.status = "done";
     job.progress = 1;
@@ -68,7 +75,7 @@ export class Jobs {
   }
 
   cancelling(job: Job) {
-    if (job.status !== "running") return;
+    if (!this.isCancellable(job)) return;
     job.status = "cancelling";
     this.sync(job);
   }
@@ -95,8 +102,12 @@ export class Jobs {
     if (!this.jobs.length) this.toggle(false);
   }
 
+  private isCancellable(job: Job) {
+    return job.status === "running" || job.status === "queued";
+  }
+
   private isActive(job: Job) {
-    return job.status === "running" || job.status === "cancelling";
+    return this.isCancellable(job) || job.status === "cancelling";
   }
 
   private createRow(job: Job): Row {
@@ -133,9 +144,10 @@ export class Jobs {
       row.bar.value = job.progress;
       row.bar.hidden = !this.isActive(job);
       row.show.hidden = job.status !== "done";
-      row.cancel.hidden = job.status !== "running";
+      row.cancel.hidden = !this.isCancellable(job);
       row.status.textContent = {
         running: `${Math.round(job.progress * 100)}%`,
+        queued: "Queued",
         cancelling: "Cancelling…",
         done: "Done",
         failed: `Failed: ${job.error}`,

@@ -54,6 +54,7 @@ fn stitch(
         let name = clip.path.file_name().unwrap_or_default().to_string_lossy();
         return Err(format!("Couldn’t read the length of “{name}”"));
     }
+    let _encoding = (!copyable).then(|| job.encode()).transpose()?;
     let stem = key.path.file_stem().unwrap_or_default().to_string_lossy();
     let target =
         reserve_path(folder, &format!("{stem} stitched"), ext).map_err(|e| e.to_string())?;
