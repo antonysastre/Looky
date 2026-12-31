@@ -186,16 +186,16 @@ impl Clip {
         }
     }
 
-    pub(crate) fn pixel_format(&self, webm: bool) -> &'static str {
+    pub(crate) fn pixel_format(&self, webm: bool, hardware: bool) -> &'static str {
         let ten_bit = self
             .video
             .pix_fmt
             .as_deref()
             .is_some_and(|p| p.contains("10"));
-        if !webm && self.is_hevc() && ten_bit {
-            "yuv420p10le"
-        } else {
-            "yuv420p"
+        match (!webm && self.is_hevc() && ten_bit, accelerated(webm, hardware)) {
+            (true, true) => "p010le",
+            (true, false) => "yuv420p10le",
+            (false, _) => "yuv420p",
         }
     }
 
@@ -218,10 +218,10 @@ impl Clip {
         })
     }
 
-    pub(crate) fn encoder_args(&self, webm: bool, audio: bool) -> Vec<String> {
+    pub(crate) fn encoder_args(&self, webm: bool, audio: bool, hardware: bool) -> Vec<String> {
         let mut args: Vec<String> = Vec::new();
-        let video_codec: &[&str] = if webm {
-            &[
+        let video_codec: &[&str] = match (webm, self.is_hevc(), accelerated(webm, hardware)) {
+            (true, _, _) => &[
                 "-c:v",
                 "libvpx-vp9",
                 "-crf",
@@ -230,13 +230,22 @@ impl Clip {
                 "0",
                 "-row-mt",
                 "1",
-            ]
-        } else if self.is_hevc() {
-            &[
+                "-cpu-used",
+                "4",
+            ],
+            (false, true, true) => &[
+                "-c:v",
+                "hevc_videotoolbox",
+                "-q:v",
+                "60",
+                "-tag:v",
+                "hvc1",
+            ],
+            (false, true, false) => &[
                 "-c:v", "libx265", "-crf", "20", "-preset", "fast", "-tag:v", "hvc1",
-            ]
-        } else {
-            &["-c:v", "libx264", "-crf", "18", "-preset", "fast"]
+            ],
+            (false, false, true) => &["-c:v", "h264_videotoolbox", "-q:v", "70"],
+            (false, false, false) => &["-c:v", "libx264", "-crf", "18", "-preset", "fast"],
         };
         args.extend(video_codec.iter().map(|s| s.to_string()));
         for (flag, value) in [
@@ -305,6 +314,7 @@ impl Clip {
         ext: &str,
         spans: &[(f64, f64)],
         slow: bool,
+        hardware: bool,
     ) -> Vec<String> {
         let webm = ext == "webm";
         let fps = self.fps_expr();
@@ -312,7 +322,7 @@ impl Clip {
             Some((a, b)) => a.parse::<f64>().unwrap_or(30.0) / b.parse::<f64>().unwrap_or(1.0),
             None => fps.parse().unwrap_or(30.0),
         };
-        let pix = self.pixel_format(webm);
+        let pix = self.pixel_format(webm, hardware);
         let audio = if slow { None } else { self.audio_format(webm) };
         let retime = if slow {
             format!("setpts=2*PTS,fps={},", self.slow_rate())
@@ -326,6 +336,7 @@ impl Clip {
         let mut count = 0;
         for (k, group) in clusters(spans).iter().enumerate() {
             let origin = group[0].0;
+            args.extend(decoder_args(webm, hardware));
             args.extend([
                 "-noaccurate_seek".to_string(),
                 "-ss".to_string(),
@@ -379,8 +390,20 @@ impl Clip {
         if audio.is_some() {
             args.extend(["-map", "[a]"].map(String::from));
         }
-        args.extend(self.encoder_args(webm, audio.is_some()));
+        args.extend(self.encoder_args(webm, audio.is_some(), hardware));
         args
+    }
+}
+
+fn accelerated(webm: bool, hardware: bool) -> bool {
+    hardware && !webm && cfg!(target_os = "macos")
+}
+
+pub(crate) fn decoder_args(webm: bool, hardware: bool) -> Vec<String> {
+    if accelerated(webm, hardware) {
+        ["-hwaccel", "videotoolbox"].map(String::from).to_vec()
+    } else {
+        Vec::new()
     }
 }
 
@@ -570,6 +593,23 @@ fn describe(clip: &Clip) -> String {
     format!("{w}×{h} · {fps} fps · {codec} · {audio}")
 }
 
+pub(crate) fn run_encode(
+    job: &Job,
+    args: impl Fn(bool) -> Vec<String>,
+    output: &Path,
+    total: f64,
+    on_progress: &(dyn Fn(f64) + Sync),
+) -> Result<(), String> {
+    let (fast, plain) = (args(true), args(false));
+    if fast != plain {
+        match run_ffmpeg(job, fast, output, total, on_progress) {
+            Err(error) if error != CANCELLED && error != DISK_FULL => {}
+            done => return done,
+        }
+    }
+    run_ffmpeg(job, plain, output, total, on_progress)
+}
+
 pub(crate) fn run_ffmpeg(
     job: &Job,
     args: Vec<String>,
@@ -667,6 +707,26 @@ mod tests {
             }
         }
         assert_eq!(frame_at(10.5 / 30.0, 30.0), 11.0);
+    }
+
+    #[test]
+    fn hardware_is_used_only_where_it_exists() {
+        let mut clip = Clip::sample(4.0, true);
+        clip.video.codec_name = Some("hevc".into());
+        clip.video.pix_fmt = Some("yuv420p10le".into());
+        let codec = |webm, hardware| clip.encoder_args(webm, true, hardware)[1].clone();
+        let fast = clip.cut_args("in.mp4", "mp4", &[(0.0, 1.0)], false, true);
+
+        assert_eq!(codec(false, false), "libx265");
+        assert_eq!(clip.pixel_format(false, false), "yuv420p10le");
+        assert_eq!(codec(true, true), "libvpx-vp9");
+        assert_eq!(clip.pixel_format(true, true), "yuv420p");
+        assert!(decoder_args(true, true).is_empty());
+        if cfg!(target_os = "macos") {
+            assert_eq!(codec(false, true), "hevc_videotoolbox");
+            assert_eq!(clip.pixel_format(false, true), "p010le");
+            assert_eq!(&fast[..2], ["-hwaccel", "videotoolbox"]);
+        }
     }
 
     #[test]

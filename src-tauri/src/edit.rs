@@ -1,4 +1,4 @@
-use crate::ffmpeg::{probe, run_ffmpeg, DISK_FULL};
+use crate::ffmpeg::{probe, run_encode, run_ffmpeg, DISK_FULL};
 use crate::files::{output_folder, reserve_path};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
@@ -132,15 +132,16 @@ fn edit(
         let result = if full {
             Err(DISK_FULL.to_string())
         } else {
-            let args = if copies {
-                clip.slow_copy_args(input.arg(), ext)
-            } else {
-                clip.cut_args(input.arg(), ext, &outputs_spans[i], mode == Mode::Slowmo)
-            };
             let before = finished;
-            run_ffmpeg(job, args, output.render(), lengths[i], &|fraction| {
-                on_progress((before + fraction * lengths[i]) / total)
-            })
+            let progress = |fraction: f64| on_progress((before + fraction * lengths[i]) / total);
+            let slow = mode == Mode::Slowmo;
+            let cut = |hardware| clip.cut_args(input.arg(), ext, &outputs_spans[i], slow, hardware);
+            if copies {
+                let args = clip.slow_copy_args(input.arg(), ext);
+                run_ffmpeg(job, args, output.render(), lengths[i], &progress)
+            } else {
+                run_encode(job, cut, output.render(), lengths[i], &progress)
+            }
             .and_then(|()| output.publish())
         };
         if let Err(error) = &result {

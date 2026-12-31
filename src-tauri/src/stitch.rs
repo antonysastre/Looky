@@ -1,4 +1,4 @@
-use crate::ffmpeg::{concat_filter, probe, run_ffmpeg, Clip, Part};
+use crate::ffmpeg::{concat_filter, decoder_args, probe, run_encode, run_ffmpeg, Clip, Part};
 use crate::files::{output_folder, reserve_path};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
@@ -73,15 +73,20 @@ fn stitch(
             .unwrap_or_default()
             .to_string_lossy()
     ));
-    let args = if copyable {
+    let rendered = if copyable {
         job.claim(list.clone());
         concat_copy(&inputs, &list, ext)
+            .and_then(|args| run_ffmpeg(job, args, output.render(), total, on_progress))
     } else {
-        Ok(reencode(&clips, &inputs, ext))
+        run_encode(
+            job,
+            |hardware| reencode(&clips, &inputs, ext, hardware),
+            output.render(),
+            total,
+            on_progress,
+        )
     };
-    let result = args
-        .and_then(|args| run_ffmpeg(job, args, output.render(), total, on_progress))
-        .and_then(|()| output.publish());
+    let result = rendered.and_then(|()| output.publish());
     let _ = std::fs::remove_file(&list);
     match result {
         Ok(()) => {
@@ -120,17 +125,18 @@ fn concat_copy(inputs: &[Input], list: &Path, ext: &str) -> Result<Vec<String>, 
     Ok(args)
 }
 
-fn reencode(clips: &[Clip], inputs: &[Input], ext: &str) -> Vec<String> {
+fn reencode(clips: &[Clip], inputs: &[Input], ext: &str, hardware: bool) -> Vec<String> {
     let key = &clips[0];
     let (w, h) = key.display_size();
     let (w, h) = (w & !1, h & !1);
     let fps = key.fps_expr();
     let webm = ext == "webm";
-    let pix = key.pixel_format(webm);
+    let pix = key.pixel_format(webm, hardware);
     let audio = key.audio_format(webm);
 
     let mut args: Vec<String> = Vec::new();
     for input in inputs {
+        args.extend(decoder_args(webm, hardware));
         args.push("-i".into());
         args.push(input.arg().to_string());
     }
@@ -155,7 +161,7 @@ fn reencode(clips: &[Clip], inputs: &[Input], ext: &str) -> Vec<String> {
         });
     }
     args.extend(concat_filter(&parts, &audio));
-    args.extend(key.encoder_args(webm, key.has_audio()));
+    args.extend(key.encoder_args(webm, key.has_audio(), hardware));
     args
 }
 
