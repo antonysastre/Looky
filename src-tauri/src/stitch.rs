@@ -131,7 +131,7 @@ fn reencode(clips: &[Clip], inputs: &[Input], ext: &str, hardware: bool) -> Vec<
     let (w, h) = (w & !1, h & !1);
     let fps = key.fps_expr();
     let webm = ext == "webm";
-    let pix = key.pixel_format(webm, hardware);
+    let pix = key.pixel_format(webm);
     let audio = key.audio_format(webm);
 
     let mut args: Vec<String> = Vec::new();

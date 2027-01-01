@@ -11,6 +11,7 @@ const CLUSTER_GAP: f64 = 10.0;
 const MAX_INPUTS: usize = 6;
 const GRID_SLACK: f64 = 0.01;
 const LOSSLESS_SLOW_FPS: f64 = 47.0;
+const SOFTWARE_BITS_PER_PIXEL: f64 = 0.1;
 const STANDARD_RATES: &[(f64, &str)] = &[
     (23.976, "24000/1001"),
     (24.0, "24"),
@@ -186,16 +187,16 @@ impl Clip {
         }
     }
 
-    pub(crate) fn pixel_format(&self, webm: bool, hardware: bool) -> &'static str {
+    pub(crate) fn pixel_format(&self, webm: bool) -> &'static str {
         let ten_bit = self
             .video
             .pix_fmt
             .as_deref()
             .is_some_and(|p| p.contains("10"));
-        match (!webm && self.is_hevc() && ten_bit, accelerated(webm, hardware)) {
-            (true, true) => "p010le",
-            (true, false) => "yuv420p10le",
-            (false, _) => "yuv420p",
+        if !webm && self.is_hevc() && ten_bit {
+            "p010le"
+        } else {
+            "yuv420p"
         }
     }
 
@@ -220,7 +221,8 @@ impl Clip {
 
     pub(crate) fn encoder_args(&self, webm: bool, audio: bool, hardware: bool) -> Vec<String> {
         let mut args: Vec<String> = Vec::new();
-        let video_codec: &[&str] = match (webm, self.is_hevc(), accelerated(webm, hardware)) {
+        let bitrate = self.software_bitrate().to_string();
+        let video_codec: &[&str] = match (webm, self.is_hevc(), hardware) {
             (true, _, _) => &[
                 "-c:v",
                 "libvpx-vp9",
@@ -233,21 +235,14 @@ impl Clip {
                 "-cpu-used",
                 "4",
             ],
-            (false, true, true) => &[
-                "-c:v",
-                "hevc_videotoolbox",
-                "-q:v",
-                "60",
-                "-tag:v",
-                "hvc1",
-            ],
-            (false, true, false) => &[
-                "-c:v", "libx265", "-crf", "20", "-preset", "fast", "-tag:v", "hvc1",
-            ],
+            (false, true, _) => &["-c:v", "hevc_videotoolbox", "-q:v", "60", "-tag:v", "hvc1"],
             (false, false, true) => &["-c:v", "h264_videotoolbox", "-q:v", "70"],
-            (false, false, false) => &["-c:v", "libx264", "-crf", "18", "-preset", "fast"],
+            (false, false, false) => &["-c:v", "h264_videotoolbox", "-b:v", &bitrate],
         };
         args.extend(video_codec.iter().map(|s| s.to_string()));
+        if !webm && !hardware {
+            args.extend(["-allow_sw", "1"].map(String::from));
+        }
         for (flag, value) in [
             ("-color_primaries", &self.video.color_primaries),
             ("-color_trc", &self.video.color_transfer),
@@ -272,6 +267,11 @@ impl Clip {
             args.extend(["-movflags", "+faststart"].map(String::from));
         }
         args
+    }
+
+    fn software_bitrate(&self) -> u64 {
+        let (w, h) = self.display_size();
+        (f64::from(w) * f64::from(h) * self.fps() * SOFTWARE_BITS_PER_PIXEL) as u64
     }
 
     pub(crate) fn retimes_losslessly(&self) -> bool {
@@ -322,7 +322,7 @@ impl Clip {
             Some((a, b)) => a.parse::<f64>().unwrap_or(30.0) / b.parse::<f64>().unwrap_or(1.0),
             None => fps.parse().unwrap_or(30.0),
         };
-        let pix = self.pixel_format(webm, hardware);
+        let pix = self.pixel_format(webm);
         let audio = if slow { None } else { self.audio_format(webm) };
         let retime = if slow {
             format!("setpts=2*PTS,fps={},", self.slow_rate())
@@ -395,12 +395,8 @@ impl Clip {
     }
 }
 
-fn accelerated(webm: bool, hardware: bool) -> bool {
-    hardware && !webm && cfg!(target_os = "macos")
-}
-
 pub(crate) fn decoder_args(webm: bool, hardware: bool) -> Vec<String> {
-    if accelerated(webm, hardware) {
+    if hardware && !webm {
         ["-hwaccel", "videotoolbox"].map(String::from).to_vec()
     } else {
         Vec::new()
@@ -710,23 +706,39 @@ mod tests {
     }
 
     #[test]
-    fn hardware_is_used_only_where_it_exists() {
-        let mut clip = Clip::sample(4.0, true);
-        clip.video.codec_name = Some("hevc".into());
-        clip.video.pix_fmt = Some("yuv420p10le".into());
-        let codec = |webm, hardware| clip.encoder_args(webm, true, hardware)[1].clone();
-        let fast = clip.cut_args("in.mp4", "mp4", &[(0.0, 1.0)], false, true);
+    fn a_repeated_export_may_use_apples_software_encoder() {
+        let clip = |codec: &str, pixels: &str| {
+            let mut clip = Clip::sample(4.0, true);
+            clip.video.codec_name = Some(codec.into());
+            clip.video.pix_fmt = Some(pixels.into());
+            clip.video.width = Some(5312);
+            clip.video.height = Some(2988);
+            clip.video.avg_frame_rate = Some("30/1".into());
+            clip
+        };
+        let (h264, hevc) = (clip("h264", "yuv420p"), clip("hevc", "yuv420p10le"));
+        let video = |clip: &Clip, webm, hardware| {
+            clip.encoder_args(webm, false, hardware)
+                .join(" ")
+                .replace(" -movflags +faststart", "")
+        };
+        let cut = |hardware| h264.cut_args("in.mp4", "mp4", &[(0.0, 1.0)], false, hardware);
 
-        assert_eq!(codec(false, false), "libx265");
-        assert_eq!(clip.pixel_format(false, false), "yuv420p10le");
-        assert_eq!(codec(true, true), "libvpx-vp9");
-        assert_eq!(clip.pixel_format(true, true), "yuv420p");
+        assert_eq!(video(&h264, false, true), "-c:v h264_videotoolbox -q:v 70");
+        assert_eq!(
+            video(&h264, false, false),
+            "-c:v h264_videotoolbox -b:v 47616768 -allow_sw 1"
+        );
+        assert_eq!(
+            video(&hevc, false, false),
+            "-c:v hevc_videotoolbox -q:v 60 -tag:v hvc1 -allow_sw 1"
+        );
+        assert_eq!(hevc.pixel_format(false), "p010le");
+        assert_eq!(hevc.pixel_format(true), "yuv420p");
+        assert_eq!(video(&h264, true, true), video(&h264, true, false));
         assert!(decoder_args(true, true).is_empty());
-        if cfg!(target_os = "macos") {
-            assert_eq!(codec(false, true), "hevc_videotoolbox");
-            assert_eq!(clip.pixel_format(false, true), "p010le");
-            assert_eq!(&fast[..2], ["-hwaccel", "videotoolbox"]);
-        }
+        assert_eq!(cut(true)[..2], ["-hwaccel", "videotoolbox"]);
+        assert!(!cut(false).contains(&"-hwaccel".to_string()));
     }
 
     #[test]

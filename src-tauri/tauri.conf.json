@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "se.northcollective.looky",
   "build": {
-    "beforeDevCommand": "sh scripts/fetch-ffmpeg.sh && bun run dev",
+    "beforeDevCommand": "sh scripts/build-ffmpeg.sh && bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "sh scripts/fetch-ffmpeg.sh && bun run build",
+    "beforeBuildCommand": "sh scripts/build-ffmpeg.sh && bun run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -41,6 +41,7 @@
     "category": "Photography",
     "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-" },
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
+    "resources": { "binaries/licenses/": "licenses/" },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

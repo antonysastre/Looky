@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "ffmpeg": "sh scripts/fetch-ffmpeg.sh"
+    "ffmpeg": "sh scripts/build-ffmpeg.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

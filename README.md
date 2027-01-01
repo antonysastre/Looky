@@ -10,7 +10,7 @@ bun run tauri dev
 bun run tauri build
 ```
 
-The first run downloads ffmpeg. Before plain `cargo` commands, run `bun run ffmpeg`.
+The first run builds ffmpeg, which takes a few minutes and needs Xcode’s command line tools and an Apple silicon Mac. Before plain `cargo` commands, run `bun run ffmpeg`.
 
 Open a folder or file directly: `looky ~/Pictures/Trip`.
 

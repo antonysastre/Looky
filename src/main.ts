@@ -45,6 +45,8 @@ import { BACKGROUNDS, Viewer } from "./viewer";
 type Filter = "all" | Kind;
 type Sort = "name" | "newest" | "oldest" | "largest";
 
+const FFMPEG_CREDIT = "Uses FFmpeg under the LGPL 2.1.\nSource: github.com/antonysastre/Looky/releases";
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const prefs = {
@@ -1210,7 +1212,7 @@ async function installMenus() {
   const helpMenu = await menuBar.submenu("Help", [c.shortcuts]);
   const menus = [
     await menuBar.submenu("Looky", [
-      { item: { About: { name: "Looky" } }, text: "About Looky" },
+      { item: { About: { name: "Looky", credits: FFMPEG_CREDIT } }, text: "About Looky" },
       null,
       { item: "Services" },
       null,
