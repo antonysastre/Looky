@@ -50,6 +50,9 @@ export const moveBack = (from: string, to: string, created: string | null) =>
 export const moveToFolder = (path: string, folder: string) =>
   invoke<{ path: string; created: string | null }>("move_to_folder", { path, folder });
 
+export const moveAsClip = (path: string, folder: string | null) =>
+  invoke<{ path: string; created: string | null }>("move_as_clip", { path, folder });
+
 export const stitchVideos = (id: number, paths: string[], folder: string | null) =>
   invoke<string>("stitch_videos", { id, paths, folder });
 

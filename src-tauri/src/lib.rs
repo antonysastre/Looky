@@ -194,6 +194,7 @@ pub fn run() {
             exif,
             files::move_to_trash,
             files::move_to_folder,
+            files::move_as_clip,
             files::move_back,
             folders::list_folders,
             folders::watch_folders,

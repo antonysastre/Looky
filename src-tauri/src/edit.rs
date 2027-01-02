@@ -1,5 +1,5 @@
 use crate::ffmpeg::{probe, run_encode, run_ffmpeg, DISK_FULL};
-use crate::files::{output_folder, reserve_path};
+use crate::files::{output_folder, reserve_path, CLIP_PREFIX};
 use crate::jobs::{run_job, Job, Running, CANCELLED};
 use crate::stream::{Input, Output};
 use crate::thumbs::Thumbs;
@@ -98,7 +98,7 @@ fn edit(
         let name = match mode {
             Mode::Keep => format!("{stem} edit"),
             Mode::Remove => format!("{stem} cut"),
-            Mode::Clips => format!("clip_{stem} {}", i + 1),
+            Mode::Clips => format!("{CLIP_PREFIX}{stem} {}", i + 1),
             Mode::Slowmo => format!("slowmo_{stem}"),
         };
         match reserve_path(folder, &name, ext) {

@@ -41,6 +41,7 @@ export class Trimmer {
   private detail: HTMLElement;
   private clearButton: HTMLButtonElement;
   private actions: HTMLButtonElement[];
+  private clipButton: HTMLButtonElement;
   private slowButton: HTMLButtonElement;
 
   constructor(
@@ -72,7 +73,7 @@ export class Trimmer {
         </div>
         <button class="secondary" data-edit="clear" aria-keyshortcuts="Shift+U">Clear<kbd>⇧U</kbd></button>
         <button class="secondary" data-edit="keep" data-tip="Join the selected sections into one new video" aria-keyshortcuts="V">${icons.stitch}<span>Merge</span><kbd>V</kbd></button>
-        <button class="primary" data-edit="clips" data-tip="Save each selected section as its own clip" aria-keyshortcuts="C">${icons.clip}<span>Clip</span><kbd>C</kbd></button>
+        <button class="secondary" data-edit="clips" aria-keyshortcuts="C">${icons.clip}<span>Clip</span><kbd>C</kbd></button>
         <button class="secondary" data-edit="slowmo" aria-keyshortcuts="Z">${icons.slowmo}<span>Slowmo 50%</span><kbd>Z</kbd></button>
         <button class="secondary" data-edit="remove" data-tip="Leave the selected sections out and join the rest into one new video" aria-keyshortcuts="X">${icons.remove}<span>Remove</span><kbd>X</kbd></button>
       </div>`;
@@ -85,7 +86,8 @@ export class Trimmer {
     this.title = root.querySelector(".selection-title")!;
     this.detail = root.querySelector(".selection-detail")!;
     this.clearButton = root.querySelector('[data-edit="clear"]')!;
-    this.actions = [...root.querySelectorAll<HTMLButtonElement>('[data-edit="keep"], [data-edit="remove"], [data-edit="clips"]')];
+    this.actions = [...root.querySelectorAll<HTMLButtonElement>('[data-edit="keep"], [data-edit="remove"]')];
+    this.clipButton = root.querySelector('[data-edit="clips"]')!;
     this.slowButton = root.querySelector('[data-edit="slowmo"]')!;
     this.backButton = root.querySelector('[data-edit="back"]')!;
     this.forwardButton = root.querySelector('[data-edit="forward"]')!;
@@ -303,7 +305,7 @@ export class Trimmer {
   run(mode: EditMode) {
     if (!this.item) return;
     const { sections } = this.current;
-    if (!sections.length && mode !== "slowmo") return this.opts.onHint("No sections");
+    if (!sections.length && mode !== "slowmo" && mode !== "clips") return this.opts.onHint("No sections");
     this.opts.onRun(this.item, sections.map((s) => ({ ...s })), mode);
   }
 
@@ -337,6 +339,7 @@ export class Trimmer {
     this.detail.textContent = detail.join(" · ");
     this.clearButton.disabled = !summary.length;
     for (const button of this.actions) button.disabled = !sections.length;
+    this.clipButton.dataset.tip = sections.length ? "Save each selected section as its own clip" : "Move the whole video to the output as a clip";
     this.slowButton.dataset.tip = slowmoTip(this.item, sections.length > 0);
     this.syncSkip();
     this.lastTime = "";

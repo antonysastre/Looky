@@ -1,6 +1,8 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+pub const CLIP_PREFIX: &str = "clip_";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Moved {
@@ -35,10 +37,34 @@ fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
 
 #[tauri::command]
 pub async fn move_to_folder(path: String, folder: String) -> Result<Moved, String> {
-    tauri::async_runtime::spawn_blocking(move || relocate(Path::new(&path), Path::new(&folder)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = Path::new(&path);
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        relocate(source, Path::new(&folder), &stem)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn move_as_clip(path: String, folder: Option<String>) -> Result<Moved, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = Path::new(&path);
+        let folder = output_folder(folder.as_deref(), source)?;
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        relocate(source, folder, &clip_stem(&stem)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn clip_stem(stem: &str) -> String {
+    if stem.starts_with(CLIP_PREFIX) {
+        stem.to_string()
+    } else {
+        format!("{CLIP_PREFIX}{stem}")
+    }
 }
 
 #[tauri::command]
@@ -54,8 +80,8 @@ pub async fn move_back(from: String, to: String, created: Option<String>) -> Res
     .map_err(|e| e.to_string())?
 }
 
-fn relocate(source: &Path, folder: &Path) -> std::io::Result<Moved> {
-    if source.parent() == Some(folder) {
+fn relocate(source: &Path, folder: &Path, stem: &str) -> std::io::Result<Moved> {
+    if source.parent() == Some(folder) && source.file_stem().is_some_and(|s| s == stem) {
         return Ok(Moved {
             path: source.to_string_lossy().into_owned(),
             created: None,
@@ -67,12 +93,11 @@ fn relocate(source: &Path, folder: &Path) -> std::io::Result<Moved> {
         .last()
         .map(|dir| dir.to_string_lossy().into_owned());
     std::fs::create_dir_all(folder)?;
-    let stem = source.file_stem().unwrap_or_default().to_string_lossy();
     let ext = source
         .extension()
         .map(|e| e.to_string_lossy())
         .unwrap_or_default();
-    let target = reserve_path(folder, &stem, &ext)?;
+    let target = reserve_path(folder, stem, &ext)?;
     claim(source, &target)?;
     Ok(Moved {
         path: target.to_string_lossy().into_owned(),
@@ -216,6 +241,28 @@ mod tests {
         assert_eq!(gone, Ok(root.clone()));
         assert_eq!(file, Ok(root.clone()));
         assert_eq!(none, Ok(root));
+    }
+
+    #[test]
+    fn a_whole_clip_moves_under_the_clip_name_once() {
+        let root = std::env::temp_dir().join(format!("looky-clip-{}", std::process::id()));
+        let edits = root.join("Edits");
+        std::fs::create_dir_all(&edits).unwrap();
+        std::fs::write(root.join("a.mp4"), b"a").unwrap();
+        std::fs::write(root.join("b.mp4"), b"b").unwrap();
+
+        let renamed = relocate(&root.join("a.mp4"), &root, &clip_stem("a")).unwrap();
+        let again = relocate(&root.join("clip_a.mp4"), &root, &clip_stem("clip_a")).unwrap();
+        let moved = relocate(&root.join("b.mp4"), &edits, &clip_stem("b")).unwrap();
+        let left = root.join("a.mp4").exists() || root.join("b.mp4").exists();
+        let content = std::fs::read(edits.join("clip_b.mp4")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(Path::new(&renamed.path), root.join("clip_a.mp4"));
+        assert_eq!(again.path, renamed.path);
+        assert_eq!(Path::new(&moved.path), edits.join("clip_b.mp4"));
+        assert!(!left);
+        assert_eq!(content, b"b");
     }
 
     #[test]

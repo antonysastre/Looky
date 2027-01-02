@@ -10,6 +10,7 @@ import {
   isWithin,
   keyOf,
   moveKeyOf,
+  moveAsClip,
   moveBack,
   moveToFolder,
   moveToTrash,
@@ -728,7 +729,26 @@ const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: stri
 
 const activeJobs = new Set<string>();
 
+async function clipWhole(item: MediaItem) {
+  const finish = startWork([item.path]);
+  let moved;
+  try {
+    moved = await moveAsClip(item.path, tree.output || null);
+  } catch (error) {
+    return toast(`Couldn’t clip: ${error}`);
+  } finally {
+    finish();
+  }
+  if (moved.path === item.path) return toast(`“${item.name}” is already a clip`);
+  const name = baseName(moved.path);
+  const folder = parentDir(moved.path);
+  settle(new Map([[item.path, inView(moved.path) ? { ...item, path: moved.path, name } : null]]));
+  remember({ moves: [{ item, from: moved.path, created: moved.created }], message: `Moved “${item.name}” back` });
+  toast(`${folder === parentDir(item.path) ? `Renamed to “${name}”` : `Moved “${name}” to ${baseName(folder)}`} · ⌘Z to undo`);
+}
+
 function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
+  if (mode === "clips" && !sections.length) return void queueHere(() => clipWhole(item));
   const folder = tree.output || null;
   const signature = JSON.stringify([item.path, mode, sections, folder]);
   if (activeJobs.has(signature)) return toast("That export is already running");
