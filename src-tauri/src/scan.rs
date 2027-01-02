@@ -105,7 +105,9 @@ pub fn orientation_in(path: &Path, reader: &mut (impl BufRead + Seek)) -> u32 {
 }
 
 fn describe(path: PathBuf, kind: Kind) -> Option<MediaItem> {
-    let meta = std::fs::metadata(&path).ok().filter(|meta| meta.len() > 0)?;
+    let meta = std::fs::metadata(&path)
+        .ok()
+        .filter(|meta| meta.len() > 0)?;
     let modified = meta
         .modified()
         .ok()

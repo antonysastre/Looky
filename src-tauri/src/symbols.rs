@@ -26,9 +26,11 @@ pub fn respond(name: &str) -> Response<Vec<u8>> {
 }
 
 fn render(name: &str) -> Option<Vec<u8>> {
+    // SAFETY: AppKit sets this constant when it loads and never changes it.
+    let weight = unsafe { NSFontWeightMedium };
     let config = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
         POINT_SIZE,
-        unsafe { NSFontWeightMedium },
+        weight,
         NSImageSymbolScale::Medium,
     );
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -47,6 +49,7 @@ fn render(name: &str) -> Option<Vec<u8>> {
     NSGraphicsContext::restoreGraphicsState_class();
 
     let properties = NSDictionary::<NSString, AnyObject>::new();
+    // SAFETY: `properties` is an empty dictionary, which PNG output accepts.
     let png = unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
     }?;
@@ -55,6 +58,7 @@ fn render(name: &str) -> Option<Vec<u8>> {
 
 fn blank_bitmap() -> Option<Retained<NSBitmapImageRep>> {
     let pixels = (CANVAS * PIXELS_PER_POINT) as isize;
+    // SAFETY: null planes make AppKit allocate the pixels itself, and the sizes describe 8-bit RGBA.
     let bitmap = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
             NSBitmapImageRep::alloc(),

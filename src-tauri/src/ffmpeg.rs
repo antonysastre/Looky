@@ -642,7 +642,7 @@ pub(crate) fn run_ffmpeg(
     let stdout = child.stdout.take().ok_or("No ffmpeg output")?;
     let child = Arc::new(Mutex::new(child));
     if !job.attach(child.clone()) {
-        let _ = child.lock().unwrap().kill();
+        let _ = crate::sync::lock(&child).kill();
     }
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(us) = line
@@ -652,7 +652,7 @@ pub(crate) fn run_ffmpeg(
             on_progress((us / 1e6 / total).clamp(0.0, 0.99));
         }
     }
-    let status = child.lock().unwrap().wait().map_err(|e| e.to_string())?;
+    let status = crate::jobs::exit_of(&child).map_err(|e| e.to_string())?;
     let errors = errors.join().unwrap_or_default();
     if job.is_cancelled() {
         Err(CANCELLED.into())

@@ -62,7 +62,8 @@ pub async fn watch_folders(app: tauri::AppHandle, path: String) -> Result<(), St
                 },
             );
         })?;
-        *app.state::<Watching>().0.lock().unwrap() = Some(watcher);
+        let previous = crate::sync::lock(&app.state::<Watching>().0).replace(watcher);
+        drop(previous);
         Ok(())
     })
     .await
@@ -98,7 +99,10 @@ fn remove_empty(folder: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return false;
     };
-    if entries.flatten().any(|entry| entry.file_name() != ".DS_Store") {
+    if entries
+        .flatten()
+        .any(|entry| entry.file_name() != ".DS_Store")
+    {
         return false;
     }
     let _ = std::fs::remove_file(folder.join(".DS_Store"));

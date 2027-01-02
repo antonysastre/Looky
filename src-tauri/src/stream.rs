@@ -1,5 +1,6 @@
 use crate::disk::Priority;
 use crate::ffmpeg::DISK_FULL;
+use crate::sync::lock;
 use crate::thumbs::Scratch;
 use std::collections::HashMap;
 use std::fs::File;
@@ -7,11 +8,37 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 const FIRST_CHUNK: usize = 256 * 1024;
 const MAX_CHUNK: usize = 4 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 64;
+const MAX_REQUEST: u64 = 16 * 1024;
+const REQUEST_LIMIT: Duration = Duration::from_secs(10);
+const STALLED_LIMIT: Duration = Duration::from_secs(300);
+
+static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct Connection;
+
+impl Connection {
+    fn open() -> Option<Self> {
+        if CONNECTIONS.fetch_add(1, Ordering::Relaxed) < MAX_CONNECTIONS {
+            Some(Self)
+        } else {
+            CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+            None
+        }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 struct Server {
     port: u16,
@@ -29,9 +56,13 @@ fn server() -> Option<&'static Server> {
                 .name("card-stream".into())
                 .spawn(move || {
                     for stream in listener.incoming().flatten() {
+                        let Some(connection) = Connection::open() else {
+                            continue;
+                        };
                         let _ = std::thread::Builder::new()
                             .name("card-stream-conn".into())
                             .spawn(move || {
+                                let _connection = connection;
                                 let _ = serve(stream);
                             });
                     }
@@ -70,11 +101,7 @@ impl Input {
                 .keys
                 .hash_one((std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)))
         );
-        server
-            .files
-            .lock()
-            .unwrap()
-            .insert(token.clone(), path.to_path_buf());
+        lock(&server.files).insert(token.clone(), path.to_path_buf());
         Self {
             arg: format!("http://127.0.0.1:{}/{token}", server.port),
             token: Some(token),
@@ -93,13 +120,15 @@ impl Input {
 impl Drop for Input {
     fn drop(&mut self) {
         if let (Some(token), Some(server)) = (&self.token, server()) {
-            server.files.lock().unwrap().remove(token);
+            lock(&server.files).remove(token);
         }
     }
 }
 
 fn serve(stream: TcpStream) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    stream.set_read_timeout(Some(REQUEST_LIMIT))?;
+    stream.set_write_timeout(Some(STALLED_LIMIT))?;
+    let mut reader = BufReader::new(stream.try_clone()?).take(MAX_REQUEST);
     let mut request = String::new();
     reader.read_line(&mut request)?;
     let mut parts = request.split_whitespace();
@@ -122,7 +151,7 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
         }
     }
     let mut out = stream;
-    let path = server().and_then(|s| s.files.lock().unwrap().get(&token).cloned());
+    let path = server().and_then(|s| lock(&s.files).get(&token).cloned());
     let Some(path) = path else {
         return out.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

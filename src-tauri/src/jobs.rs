@@ -1,3 +1,4 @@
+use crate::sync::{lock, wait as wait_for};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -41,35 +42,47 @@ impl Default for Running {
 
 impl Running {
     pub(crate) fn start(&self, id: u32) {
-        self.state.lock().unwrap().slots.entry(id).or_default();
+        lock(&self.state).slots.entry(id).or_default();
     }
 
     pub(crate) fn finish(&self, id: u32) {
-        self.state.lock().unwrap().slots.remove(&id);
+        lock(&self.state).slots.remove(&id);
     }
 
     pub(crate) fn cancel(&self, id: u32) {
-        let mut state = self.state.lock().unwrap();
-        let slot = state.slots.entry(id).or_default();
-        slot.cancelled = true;
-        for child in &slot.children {
-            let _ = child.lock().unwrap().kill();
-        }
+        let children = {
+            let mut state = lock(&self.state);
+            let slot = state.slots.entry(id).or_default();
+            slot.cancelled = true;
+            slot.children.clone()
+        };
         self.freed.notify_all();
+        kill(&children);
     }
 
     pub fn shutdown(&self) {
-        let mut state = self.state.lock().unwrap();
-        for slot in state.slots.values_mut() {
-            slot.cancelled = true;
-            for child in &slot.children {
-                let _ = child.lock().unwrap().kill();
+        let (children, outputs) = {
+            let mut state = lock(&self.state);
+            let mut children = Vec::new();
+            let mut outputs = Vec::new();
+            for slot in state.slots.values_mut() {
+                slot.cancelled = true;
+                children.extend(slot.children.iter().cloned());
+                outputs.extend(slot.outputs.iter().cloned());
             }
-            for output in &slot.outputs {
-                let _ = std::fs::remove_file(output);
-            }
-        }
+            (children, outputs)
+        };
         self.freed.notify_all();
+        kill(&children);
+        for output in outputs {
+            let _ = std::fs::remove_file(output);
+        }
+    }
+}
+
+fn kill(children: &[Arc<Mutex<Child>>]) {
+    for child in children {
+        let _ = lock(child).kill();
     }
 }
 
@@ -83,25 +96,25 @@ pub(crate) struct Encoding<'a>(&'a Running);
 
 impl Drop for Encoding<'_> {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap().encoding -= 1;
+        lock(&self.0.state).encoding -= 1;
         self.0.freed.notify_all();
     }
 }
 
 impl<'a> Job<'a> {
     pub(crate) fn is_cancelled(&self) -> bool {
-        let state = self.running.state.lock().unwrap();
+        let state = lock(&self.running.state);
         state.slots.get(&self.id).is_none_or(|slot| slot.cancelled)
     }
 
     pub(crate) fn claim(&self, output: PathBuf) {
-        if let Some(slot) = self.running.state.lock().unwrap().slots.get_mut(&self.id) {
+        if let Some(slot) = lock(&self.running.state).slots.get_mut(&self.id) {
             slot.outputs.push(output);
         }
     }
 
     pub(crate) fn attach(&self, child: Arc<Mutex<Child>>) -> bool {
-        match self.running.state.lock().unwrap().slots.get_mut(&self.id) {
+        match lock(&self.running.state).slots.get_mut(&self.id) {
             Some(slot) if !slot.cancelled => {
                 slot.children.push(child);
                 true
@@ -112,7 +125,7 @@ impl<'a> Job<'a> {
 
     pub(crate) fn encode(&self) -> Result<Encoding<'a>, String> {
         let running = self.running;
-        let mut state = running.state.lock().unwrap();
+        let mut state = lock(&running.state);
         state.waiting.push_back(self.id);
         let mut waited = false;
         let turn = loop {
@@ -125,9 +138,12 @@ impl<'a> Job<'a> {
             }
             if !waited {
                 waited = true;
+                drop(state);
                 (self.queued)(true);
+                state = lock(&running.state);
+                continue;
             }
-            state = running.freed.wait(state).unwrap();
+            state = wait_for(&running.freed, state);
         };
         state.waiting.retain(|id| *id != self.id);
         drop(state);
@@ -142,10 +158,14 @@ impl<'a> Job<'a> {
 pub(crate) fn wait(job: Option<&Job>, child: Child) -> std::io::Result<ExitStatus> {
     let child = Arc::new(Mutex::new(child));
     if job.is_some_and(|job| !job.attach(child.clone())) {
-        let _ = child.lock().unwrap().kill();
+        let _ = lock(&child).kill();
     }
+    exit_of(&child)
+}
+
+pub(crate) fn exit_of(child: &Mutex<Child>) -> std::io::Result<ExitStatus> {
     loop {
-        if let Some(status) = child.lock().unwrap().try_wait()? {
+        if let Some(status) = lock(child).try_wait()? {
             return Ok(status);
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -197,7 +217,7 @@ pub(crate) async fn run_job<T: Send + 'static>(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_job(running: State<'_, Arc<Running>>, id: u32) {
     running.cancel(id);
 }
@@ -245,7 +265,7 @@ mod tests {
         let first = Job {
             id: 1,
             running: &running,
-            queued: &|queued| states.lock().unwrap().push(queued),
+            queued: &|queued| lock(&states).push(queued),
         };
         let turn = first.encode().unwrap();
 
@@ -261,7 +281,63 @@ mod tests {
 
         assert!(!started_early);
         assert_eq!(order.try_iter().collect::<Vec<_>>(), [(2, true), (3, true)]);
-        assert!(states.lock().unwrap().is_empty());
+        assert!(lock(&states).is_empty());
+    }
+
+    #[test]
+    fn the_queue_stays_usable_while_a_wait_is_announced() {
+        let running = one_at_a_time();
+        let first = Job {
+            id: 1,
+            running: &running,
+            queued: &|_| {},
+        };
+        let turn = first.encode().unwrap();
+        let (done, order) = mpsc::channel();
+        let second = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                let job = Job {
+                    id: 2,
+                    running: &running,
+                    queued: &|_| running.start(9),
+                };
+                done.send(job.encode().is_ok()).unwrap();
+            }
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        drop(turn);
+
+        assert_eq!(order.recv_timeout(Duration::from_secs(5)), Ok(true));
+        second.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_stops_a_child_that_is_being_waited_for() {
+        let running = one_at_a_time();
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let waiter = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                let job = Job {
+                    id: 1,
+                    running: &running,
+                    queued: &|_| {},
+                };
+                wait(Some(&job), child).unwrap()
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let asked = std::time::Instant::now();
+        running.cancel(1);
+        let status = waiter.join().unwrap();
+
+        assert!(!status.success());
+        assert!(asked.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

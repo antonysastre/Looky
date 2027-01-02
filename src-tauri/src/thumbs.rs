@@ -1,5 +1,6 @@
 use crate::disk::Priority;
 use crate::scan::{extension, kind_of, orientation_in, Kind};
+use crate::sync::{lock, wait};
 use image::{DynamicImage, GrayImage, ImageReader, RgbImage};
 use std::collections::VecDeque;
 use std::fs::File;
@@ -109,10 +110,12 @@ fn clear_stale(scratch: &Path) {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn is_running(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
+    // SAFETY: signal 0 only asks whether the process exists; nothing is sent and no memory is shared.
     let signalled = unsafe { libc::kill(pid, 0) } == 0;
     signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
@@ -182,12 +185,12 @@ impl Thumbs {
                 .name(format!("thumb-{i}"))
                 .spawn(move || loop {
                     let job = {
-                        let mut jobs = queue.jobs.lock().unwrap();
+                        let mut jobs = lock(&queue.jobs);
                         loop {
                             if let Some(job) = jobs.next() {
                                 break job;
                             }
-                            jobs = queue.ready.wait(jobs).unwrap();
+                            jobs = wait(&queue.ready, jobs);
                         }
                     };
                     job.run();
@@ -201,15 +204,31 @@ impl Thumbs {
         &self.dir
     }
 
-    pub fn enqueue(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
-        let job = self.job(move |dir| load_or_render(dir, &path), done);
-        self.queue.jobs.lock().unwrap().thumbs.push(job);
+    pub fn enqueue(
+        &self,
+        path: PathBuf,
+        permitted: impl FnOnce(&Path) -> bool + Send + 'static,
+        done: impl FnOnce(Option<Thumb>) + Send + 'static,
+    ) {
+        let job = self.job(
+            move |dir| permitted(&path).then(|| load_or_render(dir, &path))?,
+            done,
+        );
+        lock(&self.queue.jobs).thumbs.push(job);
         self.queue.ready.notify_one();
     }
 
-    pub fn enqueue_full(&self, path: PathBuf, done: impl FnOnce(Option<Thumb>) + Send + 'static) {
+    pub fn enqueue_full(
+        &self,
+        path: PathBuf,
+        permitted: impl FnOnce(&Path) -> bool + Send + 'static,
+        done: impl FnOnce(Option<Thumb>) + Send + 'static,
+    ) {
         let job = self.job(
             move |dir| {
+                if !permitted(&path) {
+                    return None;
+                }
                 let bytes = crate::raw::full_jpeg(&path, dir, &cache_key(&path)?)?;
                 Some(Thumb {
                     mime: "image/jpeg",
@@ -218,7 +237,7 @@ impl Thumbs {
             },
             done,
         );
-        let stale = self.queue.jobs.lock().unwrap().add_preview(job);
+        let stale = lock(&self.queue.jobs).add_preview(job);
         self.queue.ready.notify_one();
         if let Some(stale) = stale {
             stale.skip();
@@ -440,12 +459,14 @@ fn decode_jpeg_scaled(reader: impl std::io::Read, bw: u32, bh: u32) -> Option<Dy
         PixelFormat::RGB24 => RgbImage::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8),
         PixelFormat::L8 => GrayImage::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8),
         PixelFormat::L16 => {
-            let bytes = pixels.chunks_exact(2).map(|c| c[0]).collect();
+            let bytes = pixels.as_chunks::<2>().0.iter().map(|c| c[0]).collect();
             GrayImage::from_raw(w, h, bytes).map(DynamicImage::ImageLuma8)
         }
         PixelFormat::CMYK32 => {
             let rgb = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| {
                     let k = p[3] as u32;
                     [
@@ -600,7 +621,7 @@ mod tests {
                         mime: "image/jpeg",
                     })
                 }),
-                done: Box::new(move |thumb| served.lock().unwrap().push((id, thumb.is_some()))),
+                done: Box::new(move |thumb| lock(&served).push((id, thumb.is_some()))),
             }
         };
         let mut jobs = Jobs::default();
@@ -615,15 +636,26 @@ mod tests {
         }
 
         assert_eq!(
-            *served.lock().unwrap(),
-            [(1, false), (2, false), (6, true), (5, true), (4, true), (3, true)]
+            *lock(&served),
+            [
+                (1, false),
+                (2, false),
+                (6, true),
+                (5, true),
+                (4, true),
+                (3, true)
+            ]
         );
     }
 
     #[test]
     fn only_see_through_pictures_are_kept_as_png() {
         let filled = |alpha| {
-            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, alpha])))
+            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                8,
+                8,
+                image::Rgba([9, 9, 9, alpha]),
+            ))
         };
 
         assert_eq!(mime_of(&encode(filled(255)).unwrap()), "image/jpeg");

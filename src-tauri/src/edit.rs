@@ -31,6 +31,7 @@ pub struct Edited {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn edit_video(
     app: AppHandle,
     running: State<'_, Arc<Running>>,
@@ -50,6 +51,7 @@ pub async fn edit_video(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 fn edit(
     job: &Job,
     path: &Path,

@@ -1,3 +1,4 @@
+use crate::disk::Priority;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,7 @@ pub struct Moved {
     created: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn move_to_trash(path: String) -> Result<Option<String>, String> {
     trash(Path::new(&path)).map(|p| p.map(|p| p.to_string_lossy().into_owned()))
 }
@@ -19,14 +20,16 @@ pub fn move_to_trash(path: String) -> Result<Option<String>, String> {
 fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let raw = path.to_str().ok_or("Unsupported file name")?;
-    let url = NSURL::fileURLWithPath(&NSString::from_str(raw));
-    let mut trashed = None;
-    NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))
-        .map_err(|e| e.localizedDescription().to_string())?;
-    Ok(trashed
-        .and_then(|u| u.path())
-        .map(|p| PathBuf::from(p.to_string())))
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(raw));
+        let mut trashed = None;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))
+            .map_err(|e| e.localizedDescription().to_string())?;
+        Ok(trashed
+            .and_then(|u| u.path())
+            .map(|p| PathBuf::from(p.to_string())))
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -158,20 +161,12 @@ fn transfer(source: &Path, target: &Path) -> std::io::Result<()> {
     if std::fs::rename(source, target).is_ok() {
         return Ok(());
     }
-    let modified = std::fs::metadata(source)?.modified()?;
     let staging = target.with_file_name(format!(
         ".{}.{}.part",
         target.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id()
     ));
-    let copied = std::fs::copy(source, &staging)
-        .and_then(|_| {
-            std::fs::File::options()
-                .write(true)
-                .open(&staging)?
-                .set_modified(modified)
-        })
-        .and_then(|_| std::fs::rename(&staging, target));
+    let copied = copy_across(source, &staging).and_then(|()| std::fs::rename(&staging, target));
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&staging);
         return Err(e);
@@ -181,6 +176,44 @@ fn transfer(source: &Path, target: &Path) -> std::io::Result<()> {
         return Err(e);
     }
     Ok(())
+}
+
+fn copy_across(source: &Path, copy: &Path) -> std::io::Result<()> {
+    let modified = std::fs::metadata(source)?.modified()?;
+    crate::disk::copy_in_turns(source, copy, Priority::Background, |_, _| true)?;
+    copy_details(source, copy);
+    std::fs::File::options()
+        .write(true)
+        .open(copy)?
+        .set_modified(modified)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn copy_details(source: &Path, copy: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (Ok(from), Ok(to)) = (name(source), name(copy)) else {
+        return;
+    };
+    let _io = crate::disk::turn(source, Priority::Background)
+        .or_else(|| crate::disk::turn(copy.parent()?, Priority::Background));
+    // SAFETY: both paths are NUL-terminated strings that outlive the call, and copyfile accepts a null state.
+    unsafe {
+        libc::copyfile(
+            from.as_ptr(),
+            to.as_ptr(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_METADATA,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_details(source: &Path, copy: &Path) {
+    if let Ok(details) = std::fs::metadata(source) {
+        let _ = std::fs::set_permissions(copy, details.permissions());
+    }
 }
 
 pub fn output_folder<'a>(chosen: Option<&'a str>, source: &'a Path) -> Result<&'a Path, String> {
@@ -241,6 +274,30 @@ mod tests {
         assert_eq!(gone, Ok(root.clone()));
         assert_eq!(file, Ok(root.clone()));
         assert_eq!(none, Ok(root));
+    }
+
+    #[test]
+    fn a_copy_to_another_disk_keeps_the_contents_and_the_date() {
+        let root = std::env::temp_dir().join(format!("looky-across-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (source, copy) = (root.join("a.mp4"), root.join("b.mp4"));
+        std::fs::write(&source, b"frames").unwrap();
+        let taken =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(taken)
+            .unwrap();
+
+        copy_across(&source, &copy).unwrap();
+        let contents = std::fs::read(&copy).unwrap();
+        let modified = std::fs::metadata(&copy).unwrap().modified().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(contents, b"frames");
+        assert_eq!(modified, taken);
     }
 
     #[test]
