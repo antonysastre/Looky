@@ -308,6 +308,10 @@ function countLabel(items: MediaItem[]) {
   return `${plural(photos, "photo")}, ${plural(videos, "video")}`;
 }
 
+function showCount() {
+  $("folder-count").textContent = `${countLabel(state.all)}${state.recursive ? " · with subfolders" : ""}`;
+}
+
 function showMessage(text: string | null, action?: { label: string; run: () => void }) {
   const message = $("message");
   message.hidden = text === null;
@@ -397,7 +401,7 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     if (loadId !== state.loadId) return;
     reading = "";
     state.all = items;
-    $("folder-count").textContent = countLabel(items);
+    showCount();
     refresh(keep);
     if (focusPath && openFocused && grid.selected >= 0) viewer.open(state.visible, grid.selected);
     else if (focusIsFree(folder)) scroller.focus({ preventScroll: true });
@@ -688,7 +692,7 @@ function putBack(moves: Moved[]) {
   const gone = new Set(moves.flatMap(({ item, from }) => [from, item.path]));
   const shown = moves.map((m) => m.item).filter((i) => inView(i.path));
   state.all = [...state.all.filter((i) => !gone.has(i.path)), ...shown];
-  $("folder-count").textContent = countLabel(state.all);
+  showCount();
   refresh(shown[0]?.path, true);
   if (shown.length > 1 && !viewer.isOpen) grid.setMarks(shown.map((i) => i.path));
   if (viewer.isOpen) {
@@ -853,7 +857,7 @@ function rescan() {
     if (!items || loadId !== state.loadId) return;
     if (viewer.isOpen) return void (rescanPending = true);
     state.all = items;
-    $("folder-count").textContent = countLabel(items);
+    showCount();
     refresh(undefined, true);
   });
 }
@@ -884,7 +888,7 @@ function settle(changes: Map<string, MediaItem | null>) {
     const replacement = changes.get(i.path);
     return replacement ? [replacement] : [];
   });
-  $("folder-count").textContent = countLabel(state.all);
+  showCount();
   refresh(next?.path, true);
   if (viewer.isOpen) viewer.update(state.visible, Math.max(0, grid.selected));
 }
