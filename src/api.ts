@@ -97,6 +97,8 @@ export const watchFolders = (path: string) => invoke<void>("watch_folders", { pa
 
 export const createFolder = (parent: string) => invoke<string>("create_folder", { parent });
 
+export const removeEmptyFolder = (path: string) => invoke<boolean>("remove_empty_folder", { path });
+
 export const renameFolder = (path: string, name: string) => invoke<string>("rename_folder", { path, name });
 
 export const takeOpenPath = () => invoke<string | null>("take_open_path");

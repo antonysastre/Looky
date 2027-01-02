@@ -1,7 +1,34 @@
+import { baseName, parentDir } from "./api";
+
 const STORAGE_KEY = "looky.sortFolders";
 const OPEN_KEY = "looky.sortFoldersOpen";
 
 export const SLOTS = 9;
+
+export type Pile = "keep" | "delete";
+
+export const PILES: Record<Pile, string> = { keep: "Keep", delete: "Delete" };
+
+const PILE_ORDER = Object.keys(PILES) as Pile[];
+
+export function pileOf(folder: string): Pile | null {
+  const name = baseName(folder).toLowerCase();
+  return PILE_ORDER.find((pile) => PILES[pile].toLowerCase() === name) ?? null;
+}
+
+export function pileRank(folder: string) {
+  const pile = pileOf(folder);
+  return pile ? PILE_ORDER.indexOf(pile) : PILE_ORDER.length;
+}
+
+export function homeOf(path: string) {
+  const folder = parentDir(path);
+  return pileOf(folder) ? parentDir(folder) : folder;
+}
+
+export function pileFolder(path: string, pile: Pile) {
+  return `${homeOf(path)}/${PILES[pile]}`;
+}
 
 export class SortFolders {
   private names = load();

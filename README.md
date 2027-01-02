@@ -25,6 +25,7 @@ E A D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; 
 | ⌘Z        | Undo move or Trash      |
 | ⌘⌫        | Move to Trash           |
 | 1–9       | Move to sort folder     |
+| G / R     | Move to Keep / Delete   |
 | ⌥⌘R       | Show in Finder          |
 | ⌥⌘S       | Show folders            |
 | ⇧⌘N       | New folder              |
@@ -71,6 +72,10 @@ Right-click a folder and choose Output Folder to save new videos there. It gets 
 ## Sort
 
 Open the right sidebar and name up to nine folders. Press 1–9 to move the selection into one. While slot 1 has a name, 1 sorts instead of showing actual pixels.
+
+## Keep and Delete
+
+Press G to move the selection into a `Keep` folder beside it, or R for `Delete`. Press the same key on a file already there to move it back.
 
 ## Edit
 
