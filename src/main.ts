@@ -234,6 +234,10 @@ setSidebar(prefs.get("sidebar", true));
 $("folder-up").innerHTML = icons.up;
 $("folder-up").addEventListener("click", goUp);
 
+const subfoldersButton = $<HTMLButtonElement>("subfolders");
+subfoldersButton.setAttribute("aria-pressed", String(state.recursive));
+subfoldersButton.addEventListener("click", () => setRecursive(!state.recursive));
+
 const extractButton = $<HTMLButtonElement>("extract");
 extractButton.addEventListener("click", startExtract);
 
@@ -309,7 +313,7 @@ function countLabel(items: MediaItem[]) {
 }
 
 function showCount() {
-  $("folder-count").textContent = `${countLabel(state.all)}${state.recursive ? " · with subfolders" : ""}`;
+  $("folder-count").textContent = countLabel(state.all);
 }
 
 function showMessage(text: string | null, action?: { label: string; run: () => void }) {
@@ -904,6 +908,7 @@ function setFilter(filter: Filter) {
 function setRecursive(recursive: boolean) {
   state.recursive = recursive;
   prefs.set("recursive", recursive);
+  subfoldersButton.setAttribute("aria-pressed", String(recursive));
   menuBar.sync();
   if (state.folder) loadFolder(state.folder);
 }
@@ -1329,7 +1334,7 @@ async function installMenus() {
     windowMenu,
     helpMenu,
   ];
-  await menuBar.install(menus, [...sorts, null, c.recursive, c.group]);
+  await menuBar.install(menus, [...sorts, null, c.group]);
   await windowMenu.setAsWindowsMenuForNSApp();
   await helpMenu.setAsHelpMenuForNSApp();
 }
