@@ -158,6 +158,10 @@ $("search-icon").innerHTML = icons.search;
 $("size-small").innerHTML = icons.smaller;
 $("size-large").innerHTML = icons.larger;
 $("sort").innerHTML = icons.sort;
+const FILTER_ICONS: Record<Filter, string> = { all: icons.all, image: icons.photo, video: icons.video };
+document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((b) => {
+  b.innerHTML = FILTER_ICONS[b.dataset.filter as Filter];
+});
 sizeInput.value = String(state.rowHeight);
 
 const itemMenu = new ContextMenu<string[]>([
@@ -235,7 +239,7 @@ $("folder-up").innerHTML = icons.up;
 $("folder-up").addEventListener("click", goUp);
 
 const subfoldersButton = $<HTMLButtonElement>("subfolders");
-subfoldersButton.setAttribute("aria-pressed", String(state.recursive));
+subfoldersButton.setAttribute("aria-checked", String(state.recursive));
 subfoldersButton.addEventListener("click", () => setRecursive(!state.recursive));
 
 const extractButton = $<HTMLButtonElement>("extract");
@@ -908,7 +912,7 @@ function setFilter(filter: Filter) {
 function setRecursive(recursive: boolean) {
   state.recursive = recursive;
   prefs.set("recursive", recursive);
-  subfoldersButton.setAttribute("aria-pressed", String(recursive));
+  subfoldersButton.setAttribute("aria-checked", String(recursive));
   menuBar.sync();
   if (state.folder) loadFolder(state.folder);
 }
