@@ -618,6 +618,11 @@ async function moveEach(paths: string[], folderOf: (item: MediaItem) => string, 
   const movedItems = moves.map((m) => m.item);
   if (moves.length) remember({ moves, message: `Moved ${named(movedItems)} back` });
   report(moves.length ? `Moved ${named(movedItems)} to ${name} · ⌘Z to undo` : "", failed, `move to ${name}`);
+  for (const folder of removed.filter(Boolean)) {
+    for (let i = history.length - 1; i >= 0; i--) if (isWithin(history[i].folder, folder)) history.splice(i, 1);
+  }
+  backButton.disabled = !history.length;
+  backButton.dataset.tip = history.length ? `Back to ${baseName(history[history.length - 1].folder)}` : "";
   const gone = removed.find((folder) => folder && isWithin(state.folder, folder));
   if (gone) loadFolder(parentDir(gone), undefined, true, true);
 }

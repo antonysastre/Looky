@@ -27,7 +27,7 @@ export function homeOf(path: string) {
 }
 
 export function pileFolder(path: string, pile: Pile) {
-  return `${homeOf(path)}/${PILES[pile]}`;
+  return `${homeOf(path).replace(/\/$/, "")}/${PILES[pile]}`;
 }
 
 export class SortFolders {
