@@ -6,6 +6,8 @@
 - `fcad65b` none: Ignore Claude worktrees
 - `9379d15` minor: Scale the skip step to the clip length
 - `ca3d6d9` minor: Move the whole video as a clip when nothing is marked
+- `6595cf9` minor: Cull into Keep and Delete folders with G and R
+- `2c91753` minor: Make Merge a setting for Clip and Slowmo
 
 ## Released
 
