@@ -48,7 +48,7 @@ const GROUPS: [title: string, rows: Row[]][] = [
     "Video",
     [
       ["Play", "K", "Space"],
-      ["Back / forward 5 s", "J", "L"],
+      ["Back / forward", "J", "L"],
       ["Frame back / forward", ",", "."],
       ["Slower / faster", "H", "Ä"],
       ["Mute", "M"],

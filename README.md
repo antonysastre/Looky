@@ -51,7 +51,7 @@ E A D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; 
 
 | Video     |                         |
 | --------- | ----------------------- |
-| J K L     | Back 5 s, play, forward 5 s |
+| J K L     | Back, play, forward (1–60 s by clip length) |
 | , / .     | One frame back / forward |
 | H / Ä (') | Slower / faster         |
 | M         | Mute                    |

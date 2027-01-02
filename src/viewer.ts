@@ -15,7 +15,7 @@ import {
   type Section,
 } from "./api";
 import { icons } from "./icons";
-import { SKIP_SECONDS, Trimmer } from "./trim";
+import { Trimmer } from "./trim";
 
 export const BACKGROUNDS = ["black", "graphite", "grey"] as const;
 const SLIDE_MS = 4000;
@@ -242,10 +242,10 @@ export class Viewer {
         this.trimmer.toggle();
         return true;
       case "j":
-        this.trimmer.skip(-SKIP_SECONDS);
+        this.trimmer.jump(-1);
         return true;
       case "l":
-        this.trimmer.skip(SKIP_SECONDS);
+        this.trimmer.jump(1);
         return true;
       case "h":
         this.trimmer.stepSpeed(-1);

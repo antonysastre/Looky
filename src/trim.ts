@@ -1,7 +1,8 @@
 import { formatTime, LOSSLESS_SLOW_FPS, type EditMode, type MediaItem, type Section } from "./api";
 import { icons } from "./icons";
 
-export const SKIP_SECONDS = 5;
+const SKIP_STEPS = [60, 30, 15, 10, 5, 2, 1];
+const SKIP_FRACTION = 12;
 const DEFAULT_FPS = 30;
 const FRAME_PHASE = 0.25;
 const FRAME_SLACK = 0.01;
@@ -25,6 +26,8 @@ export class Trimmer {
   private lastTime = "";
   private rate = 1;
   private muted = true;
+  private backButton: HTMLButtonElement;
+  private forwardButton: HTMLButtonElement;
   private playButton: HTMLButtonElement;
   private muteButton: HTMLButtonElement;
   private speed: HTMLSelectElement;
@@ -46,9 +49,9 @@ export class Trimmer {
   ) {
     root.innerHTML = `
       <div class="edit-row">
-        <button class="icon-button" data-edit="back" aria-label="Back ${SKIP_SECONDS} seconds" data-tip="Back ${SKIP_SECONDS} s" data-key="J">${icons.skipBack}</button>
+        <button class="icon-button" data-edit="back" data-key="J">${icons.skipBack}</button>
         <button class="icon-button edit-play" data-edit="play" aria-label="Play" data-tip="Play" data-key="Space">${icons.play}</button>
-        <button class="icon-button" data-edit="forward" aria-label="Forward ${SKIP_SECONDS} seconds" data-tip="Forward ${SKIP_SECONDS} s" data-key="L">${icons.skipForward}</button>
+        <button class="icon-button" data-edit="forward" data-key="L">${icons.skipForward}</button>
         <button class="icon-button edit-mute" data-edit="mute" data-key="M"></button>
         <span class="edit-time"></span>
         <div class="edit-track" role="slider" tabindex="0" aria-label="Timeline" aria-valuemin="0">
@@ -84,6 +87,9 @@ export class Trimmer {
     this.clearButton = root.querySelector('[data-edit="clear"]')!;
     this.actions = [...root.querySelectorAll<HTMLButtonElement>('[data-edit="keep"], [data-edit="remove"], [data-edit="clips"]')];
     this.slowButton = root.querySelector('[data-edit="slowmo"]')!;
+    this.backButton = root.querySelector('[data-edit="back"]')!;
+    this.forwardButton = root.querySelector('[data-edit="forward"]')!;
+    this.syncSkip();
     this.playButton = root.querySelector(".edit-play")!;
     this.muteButton = root.querySelector(".edit-mute")!;
     this.syncMute();
@@ -95,8 +101,8 @@ export class Trimmer {
       if (!action) return;
       if (action === "clear") this.clear();
       else if (action === "play") this.toggle();
-      else if (action === "back") this.skip(-SKIP_SECONDS);
-      else if (action === "forward") this.skip(SKIP_SECONDS);
+      else if (action === "back") this.jump(-1);
+      else if (action === "forward") this.jump(1);
       else if (action === "mute") this.toggleMute();
       else this.run(action as EditMode);
       this.returnFocus();
@@ -182,6 +188,10 @@ export class Trimmer {
     video.currentTime = Math.min(end, Math.max(0, video.currentTime + seconds));
   }
 
+  jump(direction: 1 | -1) {
+    this.skip(direction * skipSeconds(this.duration));
+  }
+
   stepFrame(step: 1 | -1) {
     const video = this.video;
     if (!video || !this.item) return;
@@ -262,6 +272,17 @@ export class Trimmer {
     return marks;
   }
 
+  private syncSkip() {
+    const seconds = skipSeconds(this.duration);
+    for (const [button, label] of [
+      [this.backButton, "Back"],
+      [this.forwardButton, "Forward"],
+    ] as const) {
+      button.setAttribute("aria-label", `${label} ${seconds} second${seconds === 1 ? "" : "s"}`);
+      button.dataset.tip = `${label} ${seconds} s`;
+    }
+  }
+
   private get shownAt() {
     const time = this.video!.currentTime;
     const fps = this.item!.fps;
@@ -317,6 +338,7 @@ export class Trimmer {
     this.clearButton.disabled = !summary.length;
     for (const button of this.actions) button.disabled = !sections.length;
     this.slowButton.dataset.tip = slowmoTip(this.item, sections.length > 0);
+    this.syncSkip();
     this.lastTime = "";
     this.paint();
   }
@@ -377,6 +399,10 @@ export class Trimmer {
     this.track.addEventListener("pointerup", up);
     this.track.addEventListener("pointercancel", up);
   }
+}
+
+export function skipSeconds(duration: number) {
+  return SKIP_STEPS.find((step) => step <= duration / SKIP_FRACTION) ?? 1;
 }
 
 function frameAt(time: number, fps: number) {
