@@ -9,6 +9,7 @@
 - `6595cf9` minor: Cull into Keep and Delete folders with G and R
 - `2c91753` minor: Make Merge a setting for Clip and Slowmo
 - `65641e6` patch: Keep menu updates and popups from deadlocking the app
+- `e10224a` patch: Harden locks, disk turns and the UI thread against freezes
 
 ## Released
 
