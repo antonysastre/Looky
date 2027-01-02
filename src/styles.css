@@ -1415,8 +1415,7 @@ body.selecting .grid-canvas {
 }
 
 .tree-output.inside {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--output);
+  opacity: 0.45;
 }
 
 .tree-pin {
