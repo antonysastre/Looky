@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::sync::Mutex::lock", reason = "use crate::sync::lock, which recovers from a poisoned lock" },
+    { path = "std::sync::Condvar::wait", reason = "use crate::sync::wait, which recovers from a poisoned lock" },
+]

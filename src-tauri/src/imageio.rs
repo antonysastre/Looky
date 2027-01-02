@@ -15,11 +15,13 @@ pub fn thumbnail(bytes: &[u8], width: u32, height: u32, quality: u8) -> Option<V
 
 fn render(bytes: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {
     let data = CFData::from_bytes(bytes);
+    // SAFETY: `data` is a live CFData and no options are passed.
     let source = unsafe { CGImageSource::with_data(&data, None) }?;
     let (longest, see_through) = shape(&source, width, height)?;
     let longest = CFNumber::new_i64(longest);
     let yes = CFBoolean::new(true);
     let options = CFDictionary::<CFString, CFType>::from_slices(
+        // SAFETY: ImageIO sets its key constants when the framework loads and never changes them.
         unsafe {
             &[
                 kCGImageSourceCreateThumbnailFromImageAlways,
@@ -29,25 +31,33 @@ fn render(bytes: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>>
         },
         &[yes, yes, &longest],
     );
+    // SAFETY: `options` maps CFString keys to the CFBoolean and CFNumber values these keys take.
     let image = unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }?;
     encode(&image, see_through, quality)
 }
 
 fn shape(source: &CGImageSource, width: u32, height: u32) -> Option<(i64, bool)> {
+    // SAFETY: no options are passed, and a source without an image gives None.
     let properties = unsafe { source.properties_at_index(0, None) }?;
+    // SAFETY: ImageIO keys its property dictionaries by CFString, and each value is downcast before use.
     let properties = unsafe { properties.cast_unchecked::<CFString, CFType>() };
     let number = |key: &CFString| properties.get(key)?.downcast_ref::<CFNumber>()?.as_i64();
+    // SAFETY: ImageIO sets its key constants when the framework loads and never changes them.
+    let alpha = unsafe { kCGImagePropertyHasAlpha };
     let see_through = properties
-        .get(unsafe { kCGImagePropertyHasAlpha })
+        .get(alpha)
         .and_then(|value| Some(value.downcast_ref::<CFBoolean>()?.as_bool()))
         .unwrap_or(false);
+    // SAFETY: ImageIO sets its key constants when the framework loads and never changes them.
     let (w, h) = unsafe {
         (
             number(kCGImagePropertyPixelWidth)?,
             number(kCGImagePropertyPixelHeight)?,
         )
     };
-    let turned = matches!(unsafe { number(kCGImagePropertyOrientation) }, Some(5..=8));
+    // SAFETY: ImageIO sets its key constants when the framework loads and never changes them.
+    let orientation = unsafe { number(kCGImagePropertyOrientation) };
+    let turned = matches!(orientation, Some(5..=8));
     let longest = fit(if turned { (h, w) } else { (w, h) }, width, height)?;
     Some((longest, see_through))
 }
@@ -69,14 +79,16 @@ fn encode(image: &CGImage, see_through: bool, quality: u8) -> Option<Vec<u8>> {
         "public.jpeg"
     };
     let data = CFMutableData::new(None, 0)?;
-    let target =
-        unsafe { CGImageDestination::with_data(&data, &CFString::from_static_str(kind), 1, None) }?;
+    let kind = CFString::from_static_str(kind);
+    // SAFETY: `data` is a live CFMutableData and `kind` names a type ImageIO can write.
+    let target = unsafe { CGImageDestination::with_data(&data, &kind, 1, None) }?;
     let quality = CFNumber::new_f64(f64::from(quality) / 100.0);
-    let properties = CFDictionary::<CFString, CFType>::from_slices(
-        unsafe { &[kCGImageDestinationLossyCompressionQuality] },
-        &[&quality],
-    );
+    // SAFETY: ImageIO sets its key constants when the framework loads and never changes them.
+    let key = unsafe { kCGImageDestinationLossyCompressionQuality };
+    let properties = CFDictionary::<CFString, CFType>::from_slices(&[key], &[&quality]);
+    // SAFETY: `image` and `properties` live through the call, and the quality key takes a CFNumber.
     unsafe { target.add_image(image, Some(properties.as_opaque())) };
+    // SAFETY: the destination has received the one image it was created for.
     unsafe { target.finalize() }.then(|| data.to_vec())
 }
 
@@ -109,7 +121,11 @@ mod tests {
         let size = |bytes: Vec<u8>| {
             let thumb = thumbnail(&bytes, 960, 480, 82).unwrap();
             let decoded = image::load_from_memory(&thumb).unwrap();
-            (image::guess_format(&thumb).unwrap(), decoded.width(), decoded.height())
+            (
+                image::guess_format(&thumb).unwrap(),
+                decoded.width(),
+                decoded.height(),
+            )
         };
 
         assert_eq!(size(heic(2000, 1500)), (image::ImageFormat::Jpeg, 640, 480));

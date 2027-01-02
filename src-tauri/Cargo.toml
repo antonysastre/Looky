@@ -39,6 +39,15 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "CGImageProperties", "objc2-core-graphics"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSGeometry", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+await_holding_lock = "deny"
+disallowed_methods = "deny"
+
 [profile.dev.package."*"]
 opt-level = 3
 

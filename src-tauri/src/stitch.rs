@@ -35,14 +35,16 @@ fn stitch(
     if paths.len() < 2 {
         return Err("Pick at least two videos".into());
     }
-    let clips = paths
-        .par_iter()
-        .map(|p| {
-            let path = Path::new(p);
-            let _io = crate::disk::exclusive(path);
-            probe(path)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let probe_one = |p: &String| {
+        let path = Path::new(p);
+        let _io = crate::disk::exclusive(path);
+        probe(path)
+    };
+    let clips: Vec<Clip> = if paths.iter().any(|p| crate::disk::is_external(Path::new(p))) {
+        paths.iter().map(probe_one).collect::<Result<_, String>>()
+    } else {
+        paths.par_iter().map(probe_one).collect()
+    }?;
     if job.is_cancelled() {
         return Err(CANCELLED.into());
     }

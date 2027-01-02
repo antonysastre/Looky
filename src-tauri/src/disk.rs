@@ -1,7 +1,10 @@
+use crate::sync::{lock, wait};
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Write};
+use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 const COPY_CHUNK: usize = 16 * 1024 * 1024;
 
@@ -16,7 +19,11 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 static FREE: Condvar = Condvar::new();
 
-pub struct Turn;
+thread_local! {
+    static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+pub struct Turn(PhantomData<*const ()>);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Priority {
@@ -26,13 +33,13 @@ pub enum Priority {
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        state().busy = false;
-        FREE.notify_all();
+        let held = HELD.get() - 1;
+        HELD.set(held);
+        if held == 0 {
+            lock(&STATE).busy = false;
+            FREE.notify_all();
+        }
     }
-}
-
-fn state() -> MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn take(priority: Priority) -> Turn {
@@ -40,18 +47,23 @@ pub fn take(priority: Priority) -> Turn {
 }
 
 fn take_turn(urgent: bool) -> Turn {
-    let mut state = state();
+    let held = HELD.get();
+    HELD.set(held + 1);
+    if held > 0 {
+        return Turn(PhantomData);
+    }
+    let mut state = lock(&STATE);
     if urgent {
         state.urgent += 1;
     }
     while state.busy || (!urgent && state.urgent > 0) {
-        state = FREE.wait(state).unwrap_or_else(PoisonError::into_inner);
+        state = wait(&FREE, state);
     }
     if urgent {
         state.urgent -= 1;
     }
     state.busy = true;
-    Turn
+    Turn(PhantomData)
 }
 
 #[cfg(unix)]
@@ -183,6 +195,17 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_can_take_its_turn_again_without_waiting() {
+        let outer = take_turn(false);
+        let inner = take_turn(true);
+        drop(inner);
+        let still_held = lock(&STATE).busy;
+        drop(outer);
+
+        assert!(still_held);
+    }
+
+    #[test]
     fn writes_to_an_external_drive_wait_for_their_turn() {
         let dir = std::env::temp_dir().join(format!("looky-disk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -190,10 +213,17 @@ mod tests {
         std::fs::write(&from, b"frames").unwrap();
 
         let held = take_turn(false);
-        copy(&from, &free, false, false, Priority::Background, |_, _| true).unwrap();
+        copy(&from, &free, false, false, Priority::Background, |_, _| {
+            true
+        })
+        .unwrap();
         let writer = std::thread::spawn({
             let (from, queued) = (from.clone(), queued.clone());
-            move || copy(&from, &queued, false, true, Priority::Background, |_, _| true)
+            move || {
+                copy(&from, &queued, false, true, Priority::Background, |_, _| {
+                    true
+                })
+            }
         });
         std::thread::sleep(Duration::from_millis(100));
         let waiting = !queued.exists();

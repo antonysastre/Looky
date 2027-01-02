@@ -67,7 +67,7 @@ Seven-character hashes in backticks; `scripts/unplanned.sh` looks for them. Exac
 
 ## Ship
 
-1. Stop unless the checkout is on `main`, clean and level with `origin/main`. If `scripts/unplanned.sh` prints anything, plan first. If every entry is `none`, say there is nothing to release.
+1. Stop unless the checkout is on `main`, clean and level with `origin/main`. Run `sh scripts/check.sh` (Clippy with the crate's lint rules, then `cargo audit`) and stop if it fails. If `scripts/unplanned.sh` prints anything, plan first. If every entry is `none`, say there is nothing to release.
 2. Draft the notes: one line per `minor` and `patch` entry, in words a tester understands. Copy the install and FFmpeg sections from the last release (`gh release view v<last> --json body`), with the new file name.
 3. Show the version and notes. Ask for one approval to push to `main` and publish publicly on GitHub, and whether to run the full test suite first.
 4. `sh scripts/set-version.sh <version>`. In `RELEASES.md`, replace the shipped section with a line at the top of Released, and mark what follows as `(next)`: the following planned release, or an empty patch release saying "Nothing yet." Commit all of it as `Release <version>`. Do not push yet.
