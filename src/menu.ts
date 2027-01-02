@@ -3,6 +3,14 @@ import { CheckMenuItem, Menu, MenuItem } from "@tauri-apps/api/menu";
 
 type Entry<T> = [text: string | ((subject: T) => string), run: (subject: T) => void, checked?: (subject: T) => boolean] | null;
 
+let turn: Promise<unknown> = Promise.resolve();
+
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const next = turn.then(run, run);
+  turn = next.catch(() => undefined);
+  return next;
+}
+
 export class ContextMenu<T> {
   private menu?: Promise<Menu>;
   private checks: [CheckMenuItem, (subject: T) => boolean][] = [];
@@ -11,15 +19,18 @@ export class ContextMenu<T> {
 
   constructor(private entries: Entry<T>[]) {}
 
-  async popup(e: MouseEvent, subject: T) {
+  popup(e: MouseEvent, subject: T) {
     e.preventDefault();
-    this.subject = subject;
-    const menu = await (this.menu ??= this.build());
-    await Promise.all([
-      ...this.checks.map(([item, checked]) => item.setChecked(checked(subject))),
-      ...this.labels.map(([item, label]) => item.setText(label(subject))),
-    ]);
-    await menu.popup(new LogicalPosition(e.clientX, e.clientY));
+    const at = new LogicalPosition(e.clientX, e.clientY);
+    return inTurn(async () => {
+      this.subject = subject;
+      const menu = await (this.menu ??= this.build());
+      await Promise.all([
+        ...this.checks.map(([item, checked]) => item.setChecked(checked(subject))),
+        ...this.labels.map(([item, label]) => item.setText(label(subject))),
+      ]);
+      await menu.popup(at);
+    });
   }
 
   private async build() {
