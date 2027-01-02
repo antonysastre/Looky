@@ -9,6 +9,8 @@
   --muted: #9a9a9a;
   --kodak: #f7b500;
   --kodak-ink: #1c1600;
+  --keep: #4cc36a;
+  --delete: #ff5b4f;
   --clip: rgba(94, 194, 214, 0.75);
   --slowmo: rgba(196, 160, 255, 0.85);
   --bar-h: 52px;
@@ -515,6 +517,33 @@ kbd {
 .tile.loaded img,
 .tile.loaded video {
   opacity: 1;
+}
+
+.tile.loaded[data-pile="delete"] img,
+.tile.loaded[data-pile="delete"] video {
+  opacity: 0.4;
+}
+
+.pile-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+}
+
+[data-pile="keep"] > .pile-dot {
+  display: block;
+  background: var(--keep);
+}
+
+[data-pile="delete"] > .pile-dot {
+  display: block;
+  background: var(--delete);
 }
 
 .tile:not(.loaded) {
@@ -1297,6 +1326,21 @@ body.selecting .grid-canvas {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.tree-row[data-pile="keep"] .tree-name::before,
+.tree-row[data-pile="delete"] .tree-name::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--keep);
+}
+
+.tree-row[data-pile="delete"] .tree-name::before {
+  background: var(--delete);
 }
 
 .tree-row[aria-selected="true"] .tree-name {

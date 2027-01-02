@@ -15,6 +15,7 @@ import {
   type Folder,
   type Listing,
 } from "./api";
+import { pileOf, pileRank } from "./cull";
 import { icons } from "./icons";
 import { ContextMenu } from "./menu";
 
@@ -155,7 +156,7 @@ export class FolderTree {
       .catch((): Listing => ({ count: 0, folders: [] }))
       .then((listing) => {
         if (this.requests.get(dir) !== id) return;
-        listing.folders.sort((a, b) => collator.compare(a.name, b.name));
+        listing.folders.sort((a, b) => pileRank(a.path) - pileRank(b.path) || collator.compare(a.name, b.name));
         this.listings.set(dir, listing);
         this.sync();
       });
@@ -272,6 +273,7 @@ export class FolderTree {
     if (row.hasFolders) el.setAttribute("aria-expanded", String(this.expanded.has(row.path)));
     el.tabIndex = row.path === this.active ? 0 : -1;
     el.dataset.path = row.path;
+    el.dataset.pile = pileOf(row.path) ?? "";
     el.style.setProperty("--level", String(row.level));
     el.innerHTML = `<span class="tree-twist" aria-hidden="true">${row.hasFolders ? icons.next : ""}</span><span class="tree-name"></span><span class="tree-count"></span>`;
     el.children[1].textContent = row.name;
