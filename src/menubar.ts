@@ -1,6 +1,7 @@
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { baseName } from "./api";
+import { inTurn } from "./menu";
 
 type Command = { text: string; label?: () => string; keys?: string; run: () => void; enabled?: () => boolean; checked?: () => boolean };
 type Predefined = NonNullable<Parameters<typeof PredefinedMenuItem.new>[0]>;
@@ -44,7 +45,6 @@ export class MenuBar {
   private recentItems: Item[] = [];
   private recentKey = "";
   private queued = false;
-  private work: Promise<unknown> = Promise.resolve();
   private popupMenu?: Menu;
 
   constructor(private recent: Recent) {}
@@ -77,7 +77,8 @@ export class MenuBar {
 
   popup(anchor: HTMLElement) {
     const { left, bottom } = anchor.getBoundingClientRect();
-    return this.popupMenu?.popup(new LogicalPosition(left, bottom + 4));
+    const at = new LogicalPosition(left, bottom + 4);
+    return inTurn(async () => this.popupMenu?.popup(at));
   }
 
   sync() {
@@ -85,7 +86,7 @@ export class MenuBar {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
-      this.work = this.work.then(() => this.apply()).catch(console.error);
+      inTurn(() => this.apply()).catch(console.error);
     });
   }
 
