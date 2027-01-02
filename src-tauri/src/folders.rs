@@ -87,6 +87,24 @@ pub async fn rename_folder(path: String, name: String) -> Result<String, String>
         .map(|folder| folder.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+pub async fn remove_empty_folder(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || remove_empty(Path::new(&path)))
+        .await
+        .unwrap_or(false)
+}
+
+fn remove_empty(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    if entries.flatten().any(|entry| entry.file_name() != ".DS_Store") {
+        return false;
+    }
+    let _ = std::fs::remove_file(folder.join(".DS_Store"));
+    std::fs::remove_dir(folder).is_ok()
+}
+
 fn create(parent: &Path) -> std::io::Result<PathBuf> {
     for folder in crate::files::candidates(parent, "untitled folder", "") {
         match std::fs::create_dir(&folder) {
@@ -267,6 +285,31 @@ mod tests {
         assert_eq!(first, root.join("untitled folder"));
         assert_eq!(second, root.join("untitled folder 2"));
         assert_eq!(both, (true, true));
+    }
+
+    #[test]
+    fn only_folders_without_files_are_removed() {
+        let root = std::env::temp_dir().join(format!("looky-empty-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Keep")).unwrap();
+        std::fs::create_dir_all(root.join("Delete")).unwrap();
+        std::fs::write(root.join("Keep").join(".DS_Store"), b"").unwrap();
+        std::fs::write(root.join("Delete").join(".DS_Store"), b"").unwrap();
+        std::fs::write(root.join("Delete").join("a.jpg"), b"a").unwrap();
+
+        let removed = (
+            remove_empty(&root.join("Keep")),
+            remove_empty(&root.join("Delete")),
+            remove_empty(&root.join("Missing")),
+        );
+        let left = (
+            root.join("Keep").exists(),
+            root.join("Delete").join("a.jpg").is_file(),
+            root.join("Delete").join(".DS_Store").is_file(),
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(removed, (true, false, false));
+        assert_eq!(left, (false, true, true));
     }
 
     #[test]

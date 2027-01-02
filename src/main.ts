@@ -17,6 +17,7 @@ import {
   normalizePath,
   parentDir,
   rebase,
+  removeEmptyFolder,
   scanFolder,
   JOB_CANCELLED,
   cancelJob,
@@ -32,7 +33,7 @@ import {
   type MediaItem,
   type Section as EditSection,
 } from "./api";
-import { SLOTS, SortFolders } from "./cull";
+import { homeOf, pileFolder, pileOf, PILES, SLOTS, SortFolders, type Pile } from "./cull";
 import { Grid, type Section } from "./grid";
 import { Help } from "./help";
 import { icons } from "./icons";
@@ -157,11 +158,17 @@ $("search-icon").innerHTML = icons.search;
 $("size-small").innerHTML = icons.smaller;
 $("size-large").innerHTML = icons.larger;
 $("sort").innerHTML = icons.sort;
+const FILTER_ICONS: Record<Filter, string> = { all: icons.all, image: icons.photo, video: icons.video };
+document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((b) => {
+  b.innerHTML = FILTER_ICONS[b.dataset.filter as Filter];
+});
 sizeInput.value = String(state.rowHeight);
 
 const itemMenu = new ContextMenu<string[]>([
   ["Show in Finder", (paths) => revealItemInDir(paths)],
   null,
+  [(paths) => pileLabel(paths, "keep"), (paths) => queue(() => moveToPile(paths, "keep"))],
+  [(paths) => pileLabel(paths, "delete"), (paths) => queue(() => moveToPile(paths, "delete"))],
   ["Move to Trash", (paths) => queue(() => trash(paths))],
 ]);
 
@@ -230,6 +237,10 @@ sidebarButton.addEventListener("click", () => setSidebar(sidebar.hidden === true
 setSidebar(prefs.get("sidebar", true));
 $("folder-up").innerHTML = icons.up;
 $("folder-up").addEventListener("click", goUp);
+
+const subfoldersButton = $<HTMLButtonElement>("subfolders");
+subfoldersButton.setAttribute("aria-checked", String(state.recursive));
+subfoldersButton.addEventListener("click", () => setRecursive(!state.recursive));
 
 const extractButton = $<HTMLButtonElement>("extract");
 extractButton.addEventListener("click", startExtract);
@@ -303,6 +314,10 @@ function countLabel(items: MediaItem[]) {
   if (!videos) return plural(photos, "photo");
   if (!photos) return plural(videos, "video");
   return `${plural(photos, "photo")}, ${plural(videos, "video")}`;
+}
+
+function showCount() {
+  $("folder-count").textContent = countLabel(state.all);
 }
 
 function showMessage(text: string | null, action?: { label: string; run: () => void }) {
@@ -394,7 +409,7 @@ async function loadFolder(target: string, focusPath?: string, openFocused = true
     if (loadId !== state.loadId) return;
     reading = "";
     state.all = items;
-    $("folder-count").textContent = countLabel(items);
+    showCount();
     refresh(keep);
     if (focusPath && openFocused && grid.selected >= 0) viewer.open(state.visible, grid.selected);
     else if (focusIsFree(folder)) scroller.focus({ preventScroll: true });
@@ -538,6 +553,7 @@ async function trash(paths: string[]) {
   if (moves.length) remember({ moves, message: `Put back ${named(moves.map((m) => m.item))}` });
   const done = removed.length ? `Moved ${named(removed)} to the Trash${moves.length ? " · ⌘Z to undo" : ""}` : "";
   report(done, failed, "move to the Trash");
+  await tidyPiles(removed.map((i) => parentDir(i.path)));
 }
 
 function sortInto(slot: number) {
@@ -551,12 +567,54 @@ async function sortPaths(paths: string[], slot: number) {
   if (name) await moveInto(paths, `${state.folder}/${name}`, name);
 }
 
-async function moveInto(paths: string[], folder: string, name = baseName(folder)) {
+const PILE_KEYS: Record<string, Pile | undefined> = { g: "keep", r: "delete" };
+
+function pileTargets(pile: Pile) {
+  if (targets().length) queueHere(() => moveToPile(targets(), pile));
+}
+
+function inPile(paths: string[], pile: Pile) {
+  const items = itemsAt(paths);
+  return items.length > 0 && items.every((i) => pileOf(parentDir(i.path)) === pile);
+}
+
+function pileLabel(paths: string[], pile: Pile) {
+  return `${inPile(paths, pile) ? "Move Out of" : "Move to"} ${PILES[pile]}`;
+}
+
+async function moveToPile(paths: string[], pile: Pile) {
+  const back = inPile(paths, pile);
+  const homes = new Set(itemsAt(paths).map((i) => baseName(homeOf(i.path))));
+  const name = !back ? PILES[pile] : homes.size === 1 ? [...homes][0] : "their folders";
+  await tidyPiles(await moveEach(paths, (item) => (back ? homeOf(item.path) : pileFolder(item.path, pile)), name));
+}
+
+async function tidyPiles(folders: string[]) {
+  const piles = [...new Set(folders.filter((folder) => pileOf(folder)))];
+  const emptied = await Promise.all(
+    piles.map(async (folder) => ((await removeEmptyFolder(folder).catch(() => false)) ? folder : "")),
+  );
+  const removed = emptied.filter(Boolean);
+  if (!removed.length) return;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (removed.some((folder) => isWithin(history[i].folder, folder))) history.splice(i, 1);
+  }
+  backButton.disabled = !history.length;
+  backButton.dataset.tip = history.length ? `Back to ${baseName(history[history.length - 1].folder)}` : "";
+  const gone = removed.find((folder) => isWithin(state.folder, folder));
+  if (gone) loadFolder(parentDir(gone), undefined, true, true);
+}
+
+function moveInto(paths: string[], folder: string, name = baseName(folder)) {
+  return moveEach(paths, () => folder, name);
+}
+
+async function moveEach(paths: string[], folderOf: (item: MediaItem) => string, name: string) {
   const picked = itemsAt(paths);
-  const items = picked.filter((i) => parentDir(i.path) !== folder);
+  const items = picked.filter((i) => parentDir(i.path) !== folderOf(i));
   if (!items.length) {
     if (picked.length) toast(`${picked.length === 1 ? `“${picked[0].name}” is` : "They’re"} already in ${name}`);
-    return;
+    return [];
   }
   const finish = startWork(items.map((i) => i.path));
   const progress = trackProgress(items.length, (done) => `Moving ${named(items)} to ${name}…${counted(done, items.length)}`);
@@ -564,7 +622,7 @@ async function moveInto(paths: string[], folder: string, name = baseName(folder)
   const failed: string[] = [];
   for (const item of items) {
     try {
-      const moved = await moveToFolder(item.path, folder);
+      const moved = await moveToFolder(item.path, folderOf(item));
       moves.push({ item, from: moved.path, created: moved.created });
     } catch (error) {
       failed.push(`“${item.name}”: ${error}`);
@@ -581,6 +639,7 @@ async function moveInto(paths: string[], folder: string, name = baseName(folder)
   const movedItems = moves.map((m) => m.item);
   if (moves.length) remember({ moves, message: `Moved ${named(movedItems)} back` });
   report(moves.length ? `Moved ${named(movedItems)} to ${name} · ⌘Z to undo` : "", failed, `move to ${name}`);
+  return moves.map((m) => parentDir(m.item.path));
 }
 
 function undo() {
@@ -661,7 +720,7 @@ function putBack(moves: Moved[]) {
   const gone = new Set(moves.flatMap(({ item, from }) => [from, item.path]));
   const shown = moves.map((m) => m.item).filter((i) => inView(i.path));
   state.all = [...state.all.filter((i) => !gone.has(i.path)), ...shown];
-  $("folder-count").textContent = countLabel(state.all);
+  showCount();
   refresh(shown[0]?.path, true);
   if (shown.length > 1 && !viewer.isOpen) grid.setMarks(shown.map((i) => i.path));
   if (viewer.isOpen) {
@@ -826,7 +885,7 @@ function rescan() {
     if (!items || loadId !== state.loadId) return;
     if (viewer.isOpen) return void (rescanPending = true);
     state.all = items;
-    $("folder-count").textContent = countLabel(items);
+    showCount();
     refresh(undefined, true);
   });
 }
@@ -857,7 +916,7 @@ function settle(changes: Map<string, MediaItem | null>) {
     const replacement = changes.get(i.path);
     return replacement ? [replacement] : [];
   });
-  $("folder-count").textContent = countLabel(state.all);
+  showCount();
   refresh(next?.path, true);
   if (viewer.isOpen) viewer.update(state.visible, Math.max(0, grid.selected));
 }
@@ -873,6 +932,7 @@ function setFilter(filter: Filter) {
 function setRecursive(recursive: boolean) {
   state.recursive = recursive;
   prefs.set("recursive", recursive);
+  subfoldersButton.setAttribute("aria-checked", String(recursive));
   menuBar.sync();
   if (state.folder) loadFolder(state.folder);
 }
@@ -1059,6 +1119,12 @@ window.addEventListener("keydown", (e) => {
     if (!e.repeat && !sidebar.contains(target)) sortInto(slot);
     return;
   }
+  const pile = e.key.length === 1 ? PILE_KEYS[keyOf(e)] : undefined;
+  if (pile && !typing && !mod && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    if (!e.repeat && !sidebar.contains(target)) pileTargets(pile);
+    return;
+  }
   if (e.key === "Escape" && jobs.isOpen && !typing) {
     e.preventDefault();
     return jobs.toggle(false);
@@ -1169,6 +1235,8 @@ async function installMenus() {
     reveal: { text: "Show in Finder", keys: "Alt+Cmd+R", run: () => revealItemInDir(targets()), enabled: hasTargets },
     extract: { text: "Extract JPEGs", run: startExtract, enabled: () => inGrid() && !extractButton.hidden },
     stitch: { text: "Stitch Videos", keys: "Cmd+J", run: startStitch, enabled: stitchable },
+    keep: { text: "Move to Keep", label: () => pileLabel(targets(), "keep"), run: outsideText(() => pileTargets("keep")), enabled: hasTargets },
+    discard: { text: "Move to Delete", label: () => pileLabel(targets(), "delete"), run: outsideText(() => pileTargets("delete")), enabled: hasTargets },
     trash: { text: "Move to Trash", keys: "Cmd+Backspace", run: outsideText(trashTargets), enabled: hasTargets },
     undo: { text: "Undo", keys: "Cmd+Z", run: orInText("undo", undo) },
     selectAll: { text: "Select All", keys: "Cmd+A", run: orInText("selectAll", () => inGrid() && grid.selectAll()) },
@@ -1251,6 +1319,8 @@ async function installMenus() {
       c.extract,
       c.stitch,
       null,
+      c.keep,
+      c.discard,
       c.trash,
       null,
       { item: "CloseWindow" },
@@ -1288,7 +1358,7 @@ async function installMenus() {
     windowMenu,
     helpMenu,
   ];
-  await menuBar.install(menus, [...sorts, null, c.recursive, c.group]);
+  await menuBar.install(menus, [...sorts, null, c.group]);
   await windowMenu.setAsWindowsMenuForNSApp();
   await helpMenu.setAsHelpMenuForNSApp();
 }

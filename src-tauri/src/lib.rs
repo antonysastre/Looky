@@ -200,6 +200,7 @@ pub fn run() {
             folders::watch_folders,
             folders::create_folder,
             folders::rename_folder,
+            folders::remove_empty_folder,
             stitch::stitch_videos,
             ffmpeg::video_format,
             jobs::cancel_job,

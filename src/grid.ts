@@ -1,4 +1,5 @@
-import { aspectOf, mediaUrl, nameTags, TAG_RING, thumbUrl, type MediaItem } from "./api";
+import { aspectOf, mediaUrl, nameTags, parentDir, TAG_RING, thumbUrl, type MediaItem } from "./api";
+import { pileOf } from "./cull";
 import { watchDrag, type Drag } from "./drag";
 import { firstRowBelow, justify, type Layout, type Span } from "./layout";
 import { icons } from "./icons";
@@ -538,6 +539,7 @@ export class Grid {
     this.spareTiles.delete(item.path);
     this.identify(tile, index);
     tile.title = item.name;
+    tile.dataset.pile = pileOf(parentDir(item.path)) ?? "";
     tile.classList.toggle("selected", index === this.selected);
     tile.classList.toggle("pending", this.pending.has(item.path));
     this.place(tile, index);
@@ -572,6 +574,7 @@ export class Grid {
     this.identify(tile, index);
     tile.dataset.path = item.path;
     tile.dataset.modified = String(item.modified);
+    tile.dataset.pile = pileOf(parentDir(item.path)) ?? "";
     tile.setAttribute("role", "option");
     tile.title = item.name;
     if (index === this.selected) tile.classList.add("selected");
@@ -590,6 +593,7 @@ export class Grid {
     img.addEventListener("load", settle);
     img.addEventListener("error", settle);
     tile.append(img);
+    tile.insertAdjacentHTML("beforeend", `<span class="pile-dot" aria-hidden="true"></span>`);
     this.watchShape(tile, item);
 
     if (item.kind === "video") {

@@ -26,10 +26,11 @@
             <span id="size-large"></span>
           </label>
           <div class="segmented" role="group" aria-label="Show">
-            <button data-filter="all" aria-pressed="true">All</button>
-            <button data-filter="image" aria-pressed="false">Photos</button>
-            <button data-filter="video" aria-pressed="false">Videos</button>
+            <button data-filter="all" aria-pressed="true" aria-label="All" data-tip="All"></button>
+            <button data-filter="image" aria-pressed="false" aria-label="Photos" data-tip="Photos"></button>
+            <button data-filter="video" aria-pressed="false" aria-label="Videos" data-tip="Videos"></button>
           </div>
+          <button class="switch" id="subfolders" role="switch" aria-checked="false"><span class="switch-track" aria-hidden="true"></span>Subfolders</button>
           <button class="icon-button" id="sort" aria-label="Sort" aria-haspopup="menu" data-tip="Sort"></button>
           <label class="search">
             <span class="visually-hidden">Filter by name</span>

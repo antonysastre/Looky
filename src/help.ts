@@ -11,6 +11,8 @@ const GROUPS: [title: string, rows: Row[]][] = [
       ["Previous folder", "⌘←"],
       ["Parent folder", "⌘↑"],
       ["Sort folder", "1–9"],
+      ["Keep", "G"],
+      ["Delete", "R"],
       ["Trash", "⌘⌫"],
       ["Undo", "⌘Z"],
       ["Show in Finder", "⌥⌘R"],

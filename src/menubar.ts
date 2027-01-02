@@ -2,7 +2,7 @@ import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tau
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { baseName } from "./api";
 
-type Command = { text: string; keys?: string; run: () => void; enabled?: () => boolean; checked?: () => boolean };
+type Command = { text: string; label?: () => string; keys?: string; run: () => void; enabled?: () => boolean; checked?: () => boolean };
 type Predefined = NonNullable<Parameters<typeof PredefinedMenuItem.new>[0]>;
 type Entry = Command | Submenu | Predefined | null;
 type Item = MenuItem | CheckMenuItem;
@@ -10,6 +10,7 @@ type Item = MenuItem | CheckMenuItem;
 interface Tracked {
   command: Command;
   item: Item;
+  text: string;
   enabled: boolean;
   checked?: boolean;
 }
@@ -97,9 +98,10 @@ export class MenuBar {
       if (!document.querySelector("dialog[open]")) command.run();
       this.sync();
     };
-    const options = { text: command.text, accelerator: command.keys, enabled, action };
+    const text = command.label?.() ?? command.text;
+    const options = { text, accelerator: command.keys, enabled, action };
     const item = checked === undefined ? await MenuItem.new(options) : await CheckMenuItem.new({ ...options, checked });
-    tracked = { command, item, enabled, checked };
+    tracked = { command, item, text, enabled, checked };
     this.tracked.push(tracked);
     this.items.set(command, item);
     return item;
@@ -111,6 +113,11 @@ export class MenuBar {
       if (enabled !== entry.enabled) {
         entry.enabled = enabled;
         await entry.item.setEnabled(enabled);
+      }
+      const text = entry.command.label?.() ?? entry.text;
+      if (text !== entry.text) {
+        entry.text = text;
+        await entry.item.setText(text);
       }
       const checked = entry.command.checked?.();
       if (checked !== undefined && checked !== entry.checked) {
