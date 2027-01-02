@@ -77,7 +77,7 @@ export class FolderTree {
     this.pin.className = "tree-row tree-pin";
     this.pin.hidden = true;
     this.pin.innerHTML = `<span class="tree-name"></span>`;
-    this.pin.append(this.outputMark("Output folder"));
+    this.pin.prepend(this.outputMark("Output folder"));
     this.pin.addEventListener("click", () => this.opts.onOpen(this.away));
     this.pin.addEventListener("contextmenu", (e) => this.pinMenu.popup(e, this.away));
     el.after(this.pin);
@@ -255,7 +255,7 @@ export class FolderTree {
     const output = this.output;
     this.el.replaceChildren(...rows.map((row) => this.createRow(row, output)));
     this.pin.hidden = !output || this.holds(output);
-    this.pin.firstElementChild!.textContent = baseName(output);
+    this.pin.querySelector(".tree-name")!.textContent = baseName(output);
     if (focused) this.focusActive();
     const selected = this.revealing && this.el.querySelector('[aria-selected="true"]');
     if (!selected) return;
@@ -276,11 +276,12 @@ export class FolderTree {
     el.dataset.pile = pileOf(row.path) ?? "";
     el.style.setProperty("--level", String(row.level));
     el.innerHTML = `<span class="tree-twist" aria-hidden="true">${row.hasFolders ? icons.next : ""}</span><span class="tree-name"></span><span class="tree-count"></span>`;
-    el.children[1].textContent = row.name;
+    const name = el.children[1];
+    name.textContent = row.name;
     el.children[2].textContent = row.count ? row.count.toLocaleString() : "";
     const inside = output !== row.path && isWithin(output, row.path) && !this.expanded.has(row.path);
-    if (output === row.path) el.children[1].after(this.outputMark("Output folder"));
-    else if (inside) el.children[1].after(this.outputMark(`Output: ${baseName(output)}`, true));
+    if (output === row.path) name.before(this.outputMark("Output folder"));
+    else if (inside) name.before(this.outputMark(`Output: ${baseName(output)}`, true));
     if (row.path !== this.editing) return el;
     const input = document.createElement("input");
     input.className = "tree-input";
@@ -288,7 +289,7 @@ export class FolderTree {
     input.autocomplete = "off";
     input.spellcheck = false;
     input.setAttribute("aria-label", `Name of ${row.name}`);
-    el.children[1].replaceWith(input);
+    name.replaceWith(input);
     return el;
   }
 
