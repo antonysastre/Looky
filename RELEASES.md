@@ -2,7 +2,8 @@
 
 ## 0.1.1 (next)
 
-Nothing yet.
+- `e7a9e21` none: Add a release workflow
+- `fcad65b` none: Ignore Claude worktrees
 
 ## Released
 
