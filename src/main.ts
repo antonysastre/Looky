@@ -780,9 +780,8 @@ function startStitch() {
 }
 
 const EDIT_LABELS: Record<EditMode, { title: string; detail: string; doing: string }> = {
-  keep: { title: "edit", detail: "merged", doing: "Merging" },
   remove: { title: "cut", detail: "removed", doing: "Cutting" },
-  clips: { title: "clips", detail: "as clips", doing: "Saving" },
+  clips: { title: "clip", detail: "clipped", doing: "Clipping" },
   slowmo: { title: "slowmo", detail: "slowed", doing: "Slowing" },
 };
 
@@ -806,24 +805,24 @@ async function clipWhole(item: MediaItem) {
   toast(`${folder === parentDir(item.path) ? `Renamed to “${name}”` : `Moved “${name}” to ${baseName(folder)}`} · ⌘Z to undo`);
 }
 
-function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode) {
+function startEdit(item: MediaItem, sections: EditSection[], mode: EditMode, merge: boolean) {
   if (mode === "clips" && !sections.length) return void queueHere(() => clipWhole(item));
   const folder = tree.output || null;
-  const signature = JSON.stringify([item.path, mode, sections, folder]);
+  const signature = JSON.stringify([item.path, mode, merge, sections, folder]);
   if (activeJobs.has(signature)) return toast("That export is already running");
   activeJobs.add(signature);
   const label = EDIT_LABELS[mode];
   const count = sections.length ? `${sections.length} section${sections.length === 1 ? "" : "s"}` : "whole video";
-  const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail} · ${baseName(folder ?? parentDir(item.path))}`);
+  const job = jobs.add(`${stemOf(item.name)} ${label.title}`, `${count} ${label.detail}${merge ? ", merged" : ""} · ${baseName(folder ?? parentDir(item.path))}`);
   toast(`${label.doing} ${count}…`);
-  track(job, editVideo(job.id, item.path, sections, mode, folder).finally(() => activeJobs.delete(signature)), "export");
+  track(job, editVideo(job.id, item.path, sections, mode, merge, folder).finally(() => activeJobs.delete(signature)), "export");
 }
 
 function track(job: Job, work: Promise<Edited>, verb: string) {
   work.then(
     ({ outputs, failures }) => {
       jobs.finish(job, outputs[0]);
-      const done = outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} clips`;
+      const done = outputs.length === 1 ? `Created “${baseName(outputs[0])}”` : `Saved ${outputs.length} videos`;
       report(inView(outputs[0]) ? done : `${done} in ${baseName(parentDir(outputs[0]))}`, failures, verb);
       if (outputs.some(inView)) rescan();
     },

@@ -19,7 +19,6 @@ pub struct Section {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
-    Keep,
     Remove,
     Clips,
     Slowmo,
@@ -39,13 +38,14 @@ pub async fn edit_video(
     path: String,
     sections: Vec<Section>,
     mode: Mode,
+    merge: bool,
     folder: Option<String>,
 ) -> Result<Edited, String> {
     let cache = app.state::<Thumbs>().dir().to_path_buf();
     run_job(app, running.inner(), id, move |job, progress| {
         let path = Path::new(&path);
         let folder = output_folder(folder.as_deref(), path)?;
-        edit(job, path, folder, &cache, &sections, mode, progress)
+        edit(job, path, folder, &cache, &sections, mode, merge, progress)
     })
     .await
 }
@@ -57,6 +57,7 @@ fn edit(
     cache: &Path,
     sections: &[Section],
     mode: Mode,
+    merge: bool,
     on_progress: &(dyn Fn(f64) + Sync),
 ) -> Result<Edited, String> {
     let clip = {
@@ -71,14 +72,14 @@ fn edit(
     }
     let frame = 1.0 / clip.fps();
     let whole = mode == Mode::Slowmo && sections.is_empty();
-    let marked = merge(sections, clip.duration);
+    let marked = marks(sections, clip.duration);
     if marked.is_empty() && !whole {
         return Err("None of the marked sections fall inside the video".into());
     }
     let spans = match mode {
         Mode::Slowmo if whole => vec![(0.0, clip.duration)],
-        Mode::Keep | Mode::Slowmo => join(widen(&marked, frame, clip.duration)),
-        Mode::Clips => widen(&marked, frame, clip.duration),
+        Mode::Clips | Mode::Slowmo if merge => join(widen(&marked, frame, clip.duration)),
+        Mode::Clips | Mode::Slowmo => widen(&marked, frame, clip.duration),
         Mode::Remove => complement(&marked, clip.duration, frame),
     };
     if spans.is_empty() {
@@ -87,20 +88,20 @@ fn edit(
 
     let copies = whole && clip.retimes_losslessly();
     let _encoding = (!copies).then(|| job.encode()).transpose()?;
-    let outputs_spans: Vec<Vec<Span>> = match mode {
-        Mode::Clips => spans.iter().map(|span| vec![*span]).collect(),
-        _ => vec![spans],
+    let outputs_spans: Vec<Vec<Span>> = if mode == Mode::Remove || merge {
+        vec![spans]
+    } else {
+        spans.iter().map(|span| vec![*span]).collect()
     };
     let ext = clip.output_ext();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let mut outputs: Vec<Output> = Vec::new();
-    for i in 0..outputs_spans.len() {
-        let name = match mode {
-            Mode::Keep => format!("{stem} edit"),
-            Mode::Remove => format!("{stem} cut"),
-            Mode::Clips => format!("{CLIP_PREFIX}{stem} {}", i + 1),
-            Mode::Slowmo => format!("slowmo_{stem}"),
-        };
+    let name = match mode {
+        Mode::Remove => format!("{stem} cut"),
+        Mode::Clips => format!("{CLIP_PREFIX}{stem}"),
+        Mode::Slowmo => format!("slowmo_{stem}"),
+    };
+    for _ in 0..outputs_spans.len() {
         match reserve_path(folder, &name, ext) {
             Ok(target) => {
                 let output = Output::new(target, cache);
@@ -182,7 +183,7 @@ fn discard_all(outputs: &[Output]) {
     }
 }
 
-fn merge(sections: &[Section], duration: f64) -> Vec<Span> {
+fn marks(sections: &[Section], duration: f64) -> Vec<Span> {
     join(
         sections
             .iter()
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn merges_overlaps_and_clamps() {
-        let merged = merge(
+        let merged = marks(
             &sections(&[(7.0, 8.0), (1.0, 3.0), (2.0, 5.0), (9.5, 12.0)]),
             10.0,
         );
@@ -259,13 +260,13 @@ mod tests {
 
     #[test]
     fn touching_sections_stay_apart() {
-        let merged = merge(&sections(&[(5.0, 8.0), (2.0, 5.0)]), 10.0);
+        let merged = marks(&sections(&[(5.0, 8.0), (2.0, 5.0)]), 10.0);
         assert_eq!(merged, vec![(2.0, 5.0), (5.0, 8.0)]);
     }
 
     #[test]
     fn keeps_short_marks_and_drops_invalid_ones() {
-        let merged = merge(&sections(&[(5.0, 2.0), (3.0, 3.01), (f64::NAN, 4.0)]), 10.0);
+        let merged = marks(&sections(&[(5.0, 2.0), (3.0, 3.01), (f64::NAN, 4.0)]), 10.0);
         assert_eq!(merged, vec![(3.0, 3.01)]);
     }
 

@@ -58,7 +58,7 @@ export const stitchVideos = (id: number, paths: string[], folder: string | null)
 
 export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 
-export type EditMode = "keep" | "remove" | "clips" | "slowmo";
+export type EditMode = "remove" | "clips" | "slowmo";
 
 export interface Section {
   start: number;
@@ -70,8 +70,8 @@ export interface Edited {
   failures: string[];
 }
 
-export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode, folder: string | null) =>
-  invoke<Edited>("edit_video", { id, path, sections, mode, folder });
+export const editVideo = (id: number, path: string, sections: Section[], mode: EditMode, merge: boolean, folder: string | null) =>
+  invoke<Edited>("edit_video", { id, path, sections, mode, merge, folder });
 
 export const JOB_CANCELLED = "Cancelled";
 

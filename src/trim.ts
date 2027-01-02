@@ -1,6 +1,7 @@
 import { formatTime, LOSSLESS_SLOW_FPS, type EditMode, type MediaItem, type Section } from "./api";
 import { icons } from "./icons";
 
+const MERGE_KEY = "looky.merge";
 const SKIP_STEPS = [60, 30, 15, 10, 5, 2, 1];
 const SKIP_FRACTION = 12;
 const DEFAULT_FPS = 30;
@@ -14,7 +15,7 @@ interface Marks {
 }
 
 interface Options {
-  onRun: (item: MediaItem, sections: Section[], mode: EditMode) => void;
+  onRun: (item: MediaItem, sections: Section[], mode: EditMode, merge: boolean) => void;
   onHint: (text: string) => void;
 }
 
@@ -40,7 +41,8 @@ export class Trimmer {
   private title: HTMLElement;
   private detail: HTMLElement;
   private clearButton: HTMLButtonElement;
-  private actions: HTMLButtonElement[];
+  private removeButton: HTMLButtonElement;
+  private mergeBox: HTMLInputElement;
   private clipButton: HTMLButtonElement;
   private slowButton: HTMLButtonElement;
 
@@ -72,7 +74,7 @@ export class Trimmer {
           <p class="selection-detail"></p>
         </div>
         <button class="secondary" data-edit="clear" aria-keyshortcuts="Shift+U">Clear<kbd>⇧U</kbd></button>
-        <button class="secondary" data-edit="keep" data-tip="Join the selected sections into one new video" aria-keyshortcuts="V">${icons.stitch}<span>Merge</span><kbd>V</kbd></button>
+        <label class="edit-merge" aria-keyshortcuts="V"><input type="checkbox"><span>Merge</span><kbd>V</kbd></label>
         <button class="secondary" data-edit="clips" aria-keyshortcuts="C">${icons.clip}<span>Clip</span><kbd>C</kbd></button>
         <button class="secondary" data-edit="slowmo" aria-keyshortcuts="Z">${icons.slowmo}<span>Slowmo 50%</span><kbd>Z</kbd></button>
         <button class="secondary" data-edit="remove" data-tip="Leave the selected sections out and join the rest into one new video" aria-keyshortcuts="X">${icons.remove}<span>Remove</span><kbd>X</kbd></button>
@@ -86,7 +88,14 @@ export class Trimmer {
     this.title = root.querySelector(".selection-title")!;
     this.detail = root.querySelector(".selection-detail")!;
     this.clearButton = root.querySelector('[data-edit="clear"]')!;
-    this.actions = [...root.querySelectorAll<HTMLButtonElement>('[data-edit="keep"], [data-edit="remove"]')];
+    this.removeButton = root.querySelector('[data-edit="remove"]')!;
+    this.mergeBox = root.querySelector(".edit-merge input")!;
+    this.mergeBox.checked = localStorage.getItem(MERGE_KEY) === "1";
+    this.mergeBox.addEventListener("change", () => {
+      localStorage.setItem(MERGE_KEY, this.mergeBox.checked ? "1" : "0");
+      this.render();
+      this.returnFocus();
+    });
     this.clipButton = root.querySelector('[data-edit="clips"]')!;
     this.slowButton = root.querySelector('[data-edit="slowmo"]')!;
     this.backButton = root.querySelector('[data-edit="back"]')!;
@@ -302,11 +311,16 @@ export class Trimmer {
     this.render();
   }
 
+  toggleMerge() {
+    if (this.mergeBox.disabled) return;
+    this.mergeBox.click();
+  }
+
   run(mode: EditMode) {
     if (!this.item) return;
     const { sections } = this.current;
-    if (!sections.length && mode !== "slowmo" && mode !== "clips") return this.opts.onHint("No sections");
-    this.opts.onRun(this.item, sections.map((s) => ({ ...s })), mode);
+    if (!sections.length && mode === "remove") return this.opts.onHint("No sections");
+    this.opts.onRun(this.item, sections.map((s) => ({ ...s })), mode, mode !== "remove" && sections.length > 1 && this.mergeBox.checked);
   }
 
   private render() {
@@ -338,9 +352,12 @@ export class Trimmer {
     this.title.textContent = title;
     this.detail.textContent = detail.join(" · ");
     this.clearButton.disabled = !summary.length;
-    for (const button of this.actions) button.disabled = !sections.length;
-    this.clipButton.dataset.tip = sections.length ? "Save each selected section as its own clip" : "Move the whole video to the output as a clip";
-    this.slowButton.dataset.tip = slowmoTip(this.item, sections.length > 0);
+    this.removeButton.disabled = !sections.length;
+    this.mergeBox.disabled = sections.length < 2;
+    const joined = sections.length > 1 && this.mergeBox.checked;
+    const scope = !sections.length ? "the whole video" : sections.length === 1 ? "the section" : joined ? "the sections as one video" : "each section on its own";
+    this.clipButton.dataset.tip = sections.length ? `Clip ${scope}` : "Move the whole video to the output as a clip";
+    this.slowButton.dataset.tip = slowmoTip(this.item, scope, !sections.length);
     this.syncSkip();
     this.lastTime = "";
     this.paint();
@@ -412,12 +429,12 @@ function frameAt(time: number, fps: number) {
   return Math.floor(time * fps + FRAME_SLACK);
 }
 
-function slowmoTip(item: MediaItem, sections: boolean) {
-  const scope = sections ? "Slow the selected sections, joined, to half speed" : "Slow the whole video to half speed";
+function slowmoTip(item: MediaItem, what: string, whole: boolean) {
+  const scope = `Slow ${what} to half speed`;
   const fps = Math.round(item.fps);
   if (!fps) return `${scope}, without sound`;
   if (item.fps >= LOSSLESS_SLOW_FPS) {
-    return `${scope} at ${Math.round(item.fps / 2)} fps, keeping every frame${sections ? "" : " as a lossless copy"}, without sound`;
+    return `${scope} at ${Math.round(item.fps / 2)} fps, keeping every frame${whole ? " as a lossless copy" : ""}, without sound`;
   }
   return `${scope} at ${fps} fps, without sound. Each frame shows twice, so motion looks choppy`;
 }

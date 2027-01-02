@@ -21,7 +21,7 @@ export const BACKGROUNDS = ["black", "graphite", "grey"] as const;
 const SLIDE_MS = 4000;
 const IDLE_MS = 2200;
 const MAX_SCALE = 16;
-const EXPORT_KEYS: Record<string, EditMode> = { z: "slowmo", x: "remove", c: "clips", v: "keep" };
+const EXPORT_KEYS: Record<string, EditMode> = { z: "slowmo", x: "remove", c: "clips" };
 
 interface Options {
   onIndexChange: (index: number) => void;
@@ -32,7 +32,7 @@ interface Options {
   gridLabel: () => string;
   onFolder: (item: MediaItem) => void;
   onChange: () => void;
-  onEdit: (item: MediaItem, sections: Section[], mode: EditMode) => void;
+  onEdit: (item: MediaItem, sections: Section[], mode: EditMode, merge: boolean) => void;
   onHint: (text: string) => void;
 }
 
@@ -118,7 +118,7 @@ export class Viewer {
     this.info = host.querySelector(".info")!;
     this.slideButton = this.bar.querySelector('[data-action="slideshow"]')!;
     this.trimmer = new Trimmer(this.root.querySelector(".editbar")!, {
-      onRun: (item, sections, mode) => this.opts.onEdit(item, sections, mode),
+      onRun: (item, sections, mode, merge) => this.opts.onEdit(item, sections, mode, merge),
       onHint: (text) => this.opts.onHint(text),
     });
     this.bind();
@@ -237,6 +237,9 @@ export class Viewer {
       return true;
     }
     switch (key) {
+      case "v":
+        if (!e.repeat) this.trimmer.toggleMerge();
+        return true;
       case " ":
       case "k":
         this.trimmer.toggle();

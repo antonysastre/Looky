@@ -1998,6 +1998,26 @@ body.fullscreen {
   min-height: 36px;
 }
 
+.edit-merge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.edit-merge input {
+  margin: 0;
+  accent-color: var(--kodak);
+}
+
+.edit-merge:has(input:disabled) {
+  opacity: 0.4;
+}
+
 .editbar .icon-button {
   flex: none;
   width: 30px;

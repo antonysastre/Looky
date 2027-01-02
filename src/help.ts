@@ -57,7 +57,7 @@ const GROUPS: [title: string, rows: Row[]][] = [
       ["In / out", "I", "O"],
       ["Drop mark", "U"],
       ["Clear marks", "⇧U"],
-      ["Merge", "V"],
+      ["Merge on / off", "V"],
       ["Clip", "C"],
       ["Slowmo 50%", "Z"],
       ["Remove", "X"],

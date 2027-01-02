@@ -58,8 +58,8 @@ E A D F work as ↑ ← ↓ → everywhere. Everything else is in the menu bar; 
 | M         | Mute                    |
 | I / O     | In / out point          |
 | U / ⇧U    | Drop last mark / clear all |
-| V         | Merge sections          |
-| C         | Save sections as clips, or move the whole video as a clip |
+| V         | Merge sections on / off |
+| C         | Clip sections, or move the whole video as a clip |
 | Z         | Slowmo 50%              |
 | X         | Remove sections         |
 
